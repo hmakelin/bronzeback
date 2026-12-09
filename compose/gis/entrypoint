@@ -1,0 +1,16 @@
+#!/bin/bash
+set -euo pipefail
+
+ready=/var/lib/bronzeback/index/.gis-ready
+rm -f "$ready"
+install -d -o bronzeback-gis -g bronzeback-gis -m 0750 \
+    /var/lib/bronzeback/managed \
+    /var/lib/bronzeback/managed/orthoimagery \
+    /var/lib/bronzeback/index
+if [[ -f /etc/default/bronzeback ]]; then
+    set -a
+    source /etc/default/bronzeback
+    set +a
+fi
+export BRONZEBACK_READY_FILE=$ready
+exec runuser -u bronzeback-gis -- /usr/lib/bronzeback/bronzeback-indexer

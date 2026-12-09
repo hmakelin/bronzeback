@@ -1,0 +1,141 @@
+#!/bin/bash
+set -euo pipefail
+
+defaults=${BRONZEBACK_DEFAULTS_FILE:-/etc/default/bronzeback-core}
+if [[ -r $defaults ]]; then
+    declare -A environment_overrides=()
+    while IFS= read -r -d '' entry; do
+        name=${entry%%=*}
+        if [[ $name == BRONZEBACK_* ]]; then
+            environment_overrides["$name"]=${entry#*=}
+        fi
+    done < <(env -0)
+    set -a
+    # shellcheck source=/dev/null
+    source "$defaults"
+    set +a
+    for name in "${!environment_overrides[@]}"; do
+        printf -v "$name" '%s' "${environment_overrides[$name]}"
+    done
+    unset environment_overrides entry name
+fi
+
+: "${BRONZEBACK_VIDEO_DEVICE:=/dev/video10}"
+: "${BRONZEBACK_MODEL_PATH:=/var/lib/bronzeback/models/matchanything_eloftr.onnx}"
+: "${BRONZEBACK_NADIR_UDP_PORT:=14550}"
+: "${BRONZEBACK_MAP_UDP_PORT:=14551}"
+: "${BRONZEBACK_MATCHER_HOST:=127.0.0.1}"
+: "${BRONZEBACK_MATCHER_UDP_PORT:=14552}"
+: "${BRONZEBACK_VISUALIZATION_ENABLED:=true}"
+: "${BRONZEBACK_VISUALIZATION_HOST:=127.0.0.1}"
+: "${BRONZEBACK_VISUALIZATION_PORT:=5600}"
+: "${BRONZEBACK_ORTHO_DATASET:=/var/lib/bronzeback/index/orthoimagery.gti.gpkg}"
+: "${BRONZEBACK_SYNC_TOLERANCE_MS:=150}"
+: "${BRONZEBACK_MAVLINK_SYSTEM_ID:=255}"
+: "${BRONZEBACK_MAVLINK_COMPONENT_ID:=191}"
+: "${BRONZEBACK_MAVLINK_TARGET_SYSTEM:=1}"
+: "${BRONZEBACK_MAVLINK_TARGET_COMPONENT:=1}"
+: "${BRONZEBACK_FOCAL_LENGTH_X:=320}"
+: "${BRONZEBACK_FOCAL_LENGTH_Y:=320}"
+: "${BRONZEBACK_PRINCIPAL_POINT_X:=319.5}"
+: "${BRONZEBACK_PRINCIPAL_POINT_Y:=239.5}"
+: "${BRONZEBACK_CAMERA_MOUNT_ROLL_DEG:=0}"
+: "${BRONZEBACK_CAMERA_MOUNT_PITCH_DEG:=0}"
+: "${BRONZEBACK_CAMERA_MOUNT_YAW_DEG:=90}"
+: "${BRONZEBACK_FRAME_WIDTH:=640}"
+: "${BRONZEBACK_FRAME_HEIGHT:=480}"
+: "${BRONZEBACK_FRAMERATE:=5/1}"
+
+[[ -c $BRONZEBACK_VIDEO_DEVICE ]] || {
+    printf 'V4L2 input is not a character device: %s\n' "$BRONZEBACK_VIDEO_DEVICE" >&2
+    exit 2
+}
+[[ -r $BRONZEBACK_ORTHO_DATASET ]] || {
+    printf 'Raster dataset is not readable: %s\n' "$BRONZEBACK_ORTHO_DATASET" >&2
+    exit 2
+}
+camera_geometry=$(LC_ALL=C awk -v width="$BRONZEBACK_FRAME_WIDTH" -v height="$BRONZEBACK_FRAME_HEIGHT" \
+    -v fx="$BRONZEBACK_FOCAL_LENGTH_X" -v fy="$BRONZEBACK_FOCAL_LENGTH_Y" '
+    BEGIN {
+        if (width !~ /^[0-9]+$/ || height !~ /^[0-9]+$/ || width < 1 || height < 1 ||
+            fx !~ /^[0-9]+([.][0-9]+)?$/ || fy !~ /^[0-9]+([.][0-9]+)?$/ || fx <= 0 || fy <= 0)
+            exit 1
+        printf "%.12g %.12g", 2 * atan2(width, 2 * fx), 2 * atan2(height, 2 * fy)
+    }') || {
+    printf '%s\n' 'Invalid frame dimensions or focal lengths for camera footprint' >&2
+    exit 2
+}
+read -r camera_hfov camera_vfov <<<"$camera_geometry"
+[[ -r $BRONZEBACK_MODEL_PATH ]] || {
+    printf 'MatchAnything model is not readable: %s\n' "$BRONZEBACK_MODEL_PATH" >&2
+    exit 2
+}
+case $BRONZEBACK_VISUALIZATION_ENABLED in
+    true) visualization_sink=(videoconvert '!' 'video/x-raw,format=I420' '!' \
+        jpegenc quality=85 '!' rtpjpegpay '!' \
+        udpsink "host=$BRONZEBACK_VISUALIZATION_HOST" "port=$BRONZEBACK_VISUALIZATION_PORT" \
+        sync=false async=false) ;;
+    false) visualization_sink=(fakesink sync=false) ;;
+    *) printf 'BRONZEBACK_VISUALIZATION_ENABLED must be true or false\n' >&2; exit 2 ;;
+esac
+for element in mavsrc mavfilter mavgimbal mavsink mav2geo geocamerafootprint georasterquery georeference geo2mav; do
+    gst-inspect-1.0 "$element" >/dev/null
+done
+
+position_output=(
+    georeference name=matcher \
+        model-path="$BRONZEBACK_MODEL_PATH" \
+        focal-length-x="$BRONZEBACK_FOCAL_LENGTH_X" \
+        focal-length-y="$BRONZEBACK_FOCAL_LENGTH_Y" \
+        principal-point-x="$BRONZEBACK_PRINCIPAL_POINT_X" \
+        principal-point-y="$BRONZEBACK_PRINCIPAL_POINT_Y" \
+        visualize-matches="$BRONZEBACK_VISUALIZATION_ENABLED" \
+        sync-tolerance-ms="$BRONZEBACK_SYNC_TOLERANCE_MS" '!' \
+        queue '!' geo2mav message=43003 \
+            system-id="$BRONZEBACK_MAVLINK_SYSTEM_ID" component-id="$BRONZEBACK_MAVLINK_COMPONENT_ID" \
+            target-system="$BRONZEBACK_MAVLINK_TARGET_SYSTEM" target-component="$BRONZEBACK_MAVLINK_TARGET_COMPONENT" '!' \
+        mavsink transport=udp host="$BRONZEBACK_MATCHER_HOST" port="$BRONZEBACK_MATCHER_UDP_PORT"
+)
+attitude_input=(
+    mavsrc transport=udp address=0.0.0.0 port="$BRONZEBACK_NADIR_UDP_PORT" '!' \
+        mavfilter 'allow-msgids=30,31' '!' queue '!' gimbal.attitude
+)
+footprint_input=(
+    mavsrc transport=udp address=0.0.0.0 port="$BRONZEBACK_MAP_UDP_PORT" '!' \
+        mavfilter allow-msgids=33 '!' mav2geo '!' \
+        'application/x-wkb,crs=EPSG:4326' '!' \
+        geocamerafootprint hfov="$camera_hfov" vfov="$camera_vfov" '!' \
+        queue max-size-buffers=2 leaky=downstream '!' tee name=footprint
+)
+video_input=(
+    v4l2src device="$BRONZEBACK_VIDEO_DEVICE" do-timestamp=true '!' \
+        videorate drop-only=true '!' \
+        "video/x-raw,framerate=$BRONZEBACK_FRAMERATE" '!' \
+        videoconvert '!' 'video/x-raw,format=GRAY8' '!' \
+        mavgimbal name=gimbal \
+            focal-length-x="$BRONZEBACK_FOCAL_LENGTH_X" \
+            focal-length-y="$BRONZEBACK_FOCAL_LENGTH_Y" \
+            principal-point-x="$BRONZEBACK_PRINCIPAL_POINT_X" \
+            principal-point-y="$BRONZEBACK_PRINCIPAL_POINT_Y" \
+            camera-mount-roll-deg="$BRONZEBACK_CAMERA_MOUNT_ROLL_DEG" \
+            camera-mount-pitch-deg="$BRONZEBACK_CAMERA_MOUNT_PITCH_DEG" \
+            camera-mount-yaw-deg="$BRONZEBACK_CAMERA_MOUNT_YAW_DEG" '!' \
+        videoscale '!' \
+        "video/x-raw,format=GRAY8,width=$BRONZEBACK_FRAME_WIDTH,height=$BRONZEBACK_FRAME_HEIGHT,framerate=$BRONZEBACK_FRAMERATE" '!' \
+        queue max-size-buffers=2 leaky=downstream '!' matcher.query
+)
+ortho_input=(
+    footprint. '!' queue '!' georasterquery dataset="$BRONZEBACK_ORTHO_DATASET" '!' \
+        "video/x-raw,format=GRAY8,width=$BRONZEBACK_FRAME_WIDTH,height=$BRONZEBACK_FRAME_HEIGHT,framerate=$BRONZEBACK_FRAMERATE" '!' \
+        queue '!' matcher.ortho
+)
+flat_input=(
+    footprint. '!' queue '!' georasterquery dataset=/usr/share/bronzeback/flat-zero.vrt '!' \
+        "application/x-georaster,datatype=f32,bands=1,layout=pixel-interleaved,width=$BRONZEBACK_FRAME_WIDTH,height=$BRONZEBACK_FRAME_HEIGHT,framerate=$BRONZEBACK_FRAMERATE" '!' \
+        queue '!' matcher.dem
+)
+visualization_output=(matcher.visualization '!' queue '!' "${visualization_sink[@]}")
+
+exec gst-launch-1.0 -e "${position_output[@]}" "${attitude_input[@]}" \
+    "${footprint_input[@]}" "${video_input[@]}" "${ortho_input[@]}" \
+    "${flat_input[@]}" "${visualization_output[@]}"

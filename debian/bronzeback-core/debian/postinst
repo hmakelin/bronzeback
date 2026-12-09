@@ -1,0 +1,11 @@
+#!/bin/sh
+set -e
+
+if [ "$1" = configure ] && ! getent passwd bronzeback >/dev/null; then
+    adduser --system --group --home /var/lib/bronzeback --no-create-home bronzeback
+fi
+install -d -o bronzeback -g bronzeback -m 0755 /var/lib/bronzeback
+
+#DEBHELPER#
+
+exit 0

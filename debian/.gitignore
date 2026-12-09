@@ -1,0 +1,25 @@
+# dpkg-buildpackage artifacts
+*.deb
+*.ddeb
+*.buildinfo
+*.changes
+*.dsc
+*.tar.*
+*.so
+*/debian/.debhelper/
+*/debian/debhelper-build-stamp
+*/debian/files
+*/debian/*.substvars
+*/debian/*.debhelper
+*/debian/*.debhelper.log
+*/debian/*/DEBIAN/
+*/debian/*/bin/
+*/debian/*/etc/
+*/debian/*/lib/
+*/debian/*/lib64/
+*/debian/*/opt/
+*/debian/*/sbin/
+*/debian/*/srv/
+*/debian/*/usr/
+*/debian/*/var/
+*/debian/bronzeback-gis/

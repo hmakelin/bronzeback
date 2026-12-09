@@ -1,0 +1,29 @@
+#!/bin/sh
+set -e
+
+if [ "$1" = configure ] && ! getent passwd bronzeback-gis >/dev/null; then
+    adduser --system --group --home /var/lib/bronzeback --no-create-home \
+        bronzeback-gis
+fi
+
+if [ "$1" = "configure" ]; then
+    install -d -o root -g root -m 0755 /var/lib/bronzeback
+    install -d -o bronzeback-gis -g bronzeback-gis -m 0755 \
+        /var/lib/bronzeback/incoming \
+        /var/lib/bronzeback/incoming/orthoimagery
+    install -d -o bronzeback-gis -g bronzeback-gis -m 0750 \
+        /var/lib/bronzeback/managed \
+        /var/lib/bronzeback/managed/orthoimagery \
+        /var/lib/bronzeback/index
+fi
+
+if [ "$1" = configure ] && [ -L /etc/apache2/conf-enabled/bronzeback.conf ]; then
+    rm -f /etc/apache2/conf-enabled/bronzeback.conf
+    if [ -x /usr/sbin/apache2 ] && command -v invoke-rc.d >/dev/null; then
+        invoke-rc.d apache2 reload || printf '%s\n' 'Warning: reload Apache to disable the old bronzeback configuration.' >&2
+    fi
+fi
+
+#DEBHELPER#
+
+exit 0

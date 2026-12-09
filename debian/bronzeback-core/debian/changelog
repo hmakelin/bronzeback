@@ -1,0 +1,7 @@
+bronzeback-core (1.0.0-1) unstable; urgency=medium
+
+  * Initial public release of the visual positioning pipeline.
+  * Use local imagery catalogs and a flat zero-height matcher input.
+  * Publish MAVLink position estimates and RTP/JPEG match visualizations.
+
+ -- Harri Makelin <hmakelin@protonmail.com>  Wed, 09 Dec 2026 12:44:57 +0000

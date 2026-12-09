@@ -1,0 +1,21 @@
+Source: bronzeback-core
+Section: video
+Priority: optional
+Maintainer: Harri Makelin <hmakelin@protonmail.com>
+Build-Depends: debhelper-compat (= 13)
+Standards-Version: 4.7.0
+Rules-Requires-Root: no
+
+Package: bronzeback-core
+Architecture: all
+Depends: adduser,
+         gstreamer1.0-geostream,
+         gstreamer1.0-mavstream (>= 1.1.1),
+         gstreamer1.0-plugins-base,
+         gstreamer1.0-plugins-good,
+         gstreamer1.0-tools,
+         ${misc:Depends}
+Description: Bronzeback visual positioning pipeline
+ Runs the complete GStreamer visual positioning pipeline using a V4L2 camera,
+ MAVLink-driven nadir transformation, local GDAL rasters, and MatchAnything
+ visual georeferencing.

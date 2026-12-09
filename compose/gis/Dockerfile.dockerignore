@@ -1,0 +1,9 @@
+.git
+dist
+**/__pycache__
+debian/bronzeback-gis/debian/.debhelper
+debian/bronzeback-gis/debian/bronzeback-gis
+debian/**/*.deb
+debian/**/*.debhelper
+debian/**/*.substvars
+debian/**/debian/files

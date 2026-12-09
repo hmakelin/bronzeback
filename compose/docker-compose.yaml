@@ -1,0 +1,209 @@
+name: bronzeback
+
+services:
+  core:
+    platform: "${TARGET_PLATFORM:-linux/amd64}"
+    build:
+      context: ..
+      dockerfile: compose/core/Dockerfile
+    image: bronzeback-core:debian13
+    init: true
+    network_mode: host
+    environment:
+      BRONZEBACK_VIDEO_DEVICE: /dev/video10
+      BRONZEBACK_MODEL_PATH: /opt/bronzeback/models/matchanything_eloftr.onnx
+      BRONZEBACK_VISUALIZATION_ENABLED: "${BRONZEBACK_VISUALIZATION_ENABLED:-true}"
+      BRONZEBACK_VISUALIZATION_HOST: "${BRONZEBACK_VISUALIZATION_HOST:-127.0.0.1}"
+      BRONZEBACK_VISUALIZATION_PORT: "${BRONZEBACK_VISUALIZATION_PORT:-5600}"
+    devices:
+      - "${BRONZEBACK_VIDEO_DEVICE:-/dev/video10}:/dev/video10"
+    volumes:
+      - bronzeback-data:/var/lib/bronzeback:ro
+      - matchanything-model:/opt/bronzeback/models:ro
+    depends_on:
+      gis:
+        condition: service_healthy
+      matchanything-model-prepare:
+        condition: service_completed_successfully
+    restart: unless-stopped
+    stop_grace_period: 15s
+
+  matches-viewer:
+    platform: "${TARGET_PLATFORM:-linux/amd64}"
+    build:
+      context: matches-viewer
+      dockerfile: Dockerfile
+    image: bronzeback-matches-viewer:debian13
+    init: true
+    network_mode: host
+    environment:
+      DISPLAY: "${DISPLAY:-:0}"
+      XAUTHORITY: /tmp/viewer.Xauthority
+    volumes:
+      - /tmp/.X11-unix:/tmp/.X11-unix:ro
+      - type: bind
+        source: "${XAUTHORITY:-${HOME}/.Xauthority}"
+        target: /tmp/viewer.Xauthority
+        read_only: true
+        bind:
+          create_host_path: false
+    command:
+      - udpsrc
+      - "port=${BRONZEBACK_VISUALIZATION_PORT:-5600}"
+      - "caps=application/x-rtp,media=video,encoding-name=JPEG,payload=26"
+      - "!"
+      - rtpjpegdepay
+      - "!"
+      - jpegdec
+      - "!"
+      - videoconvert
+      - "!"
+      - autovideosink
+    depends_on:
+      gis:
+        condition: service_healthy
+    restart: unless-stopped
+
+  download-maps:
+    platform: "${TARGET_PLATFORM:-linux/amd64}"
+    build:
+      context: download-maps
+      dockerfile: Dockerfile
+    image: bronzeback-download-maps:debian13
+    volumes:
+      - bronzeback-data:/var/lib/bronzeback
+    restart: "no"
+
+  gis:
+    platform: "${TARGET_PLATFORM:-linux/amd64}"
+    build:
+      context: ..
+      dockerfile: compose/gis/Dockerfile
+    image: bronzeback-gis:debian13
+    init: true
+    volumes:
+      - bronzeback-data:/var/lib/bronzeback
+    depends_on:
+      download-maps:
+        condition: service_completed_successfully
+    restart: unless-stopped
+    stop_grace_period: 30s
+    healthcheck:
+      test: ["CMD", "test", "-f", "/var/lib/bronzeback/index/.gis-ready"]
+      interval: 10s
+      timeout: 5s
+      start_period: 30m
+      retries: 3
+
+  matchanything-ckpt-download:
+    platform: "${TARGET_PLATFORM:-linux/amd64}"
+    build:
+      context: matchanything-export
+      dockerfile: Dockerfile
+      target: checkpoint-download
+    image: bronzeback-matchanything-ckpt-download:debian13
+    init: true
+    environment:
+      MATCHANYTHING_CHECKPOINT_URL: "${MATCHANYTHING_CHECKPOINT_URL:-https://huggingface.co/stevenbucaille/matchanything_eloftr/resolve/9572ad7aad84de82bd3cbf3d5f2ad231f0dbf6e5/matchanything_eloftr.ckpt}"
+      MATCHANYTHING_CHECKPOINT_SHA256: "${MATCHANYTHING_CHECKPOINT_SHA256:-b394fd368488e5e3136906daac825fadd3dd5376755dcdf5cb6ede0de20f6e7e}"
+    volumes:
+      - matchanything-checkpoint:/input
+    restart: "no"
+
+  matchanything-model-prepare:
+    platform: "${TARGET_PLATFORM:-linux/amd64}"
+    build:
+      context: matchanything-export
+      dockerfile: Dockerfile
+      target: exporter
+    image: bronzeback-matchanything-onnx-export:debian13
+    init: true
+    network_mode: none
+    entrypoint: ["/bin/sh", "-ec"]
+    command:
+      - |
+        checksum=$$(sha256sum /input/model.ckpt)
+        checksum=$${checksum%% *}
+        if [ -s /output/matchanything_eloftr.onnx ] && [ -f /output/.checkpoint-sha256 ] &&
+           [ "$$(cat /output/.checkpoint-sha256)" = "$$checksum" ]; then
+          echo 'Using cached ONNX model'
+        else
+          python /app/export.py --checkpoint /input/model.ckpt --output /output/matchanything_eloftr.onnx
+          printf '%s\n' "$$checksum" > /output/.checkpoint-sha256
+        fi
+    volumes:
+      - matchanything-checkpoint:/input:ro
+      - matchanything-model:/output
+    depends_on:
+      matchanything-ckpt-download:
+        condition: service_completed_successfully
+    restart: "no"
+
+  matchanything-onnx-export:
+    platform: "${TARGET_PLATFORM:-linux/amd64}"
+    profiles: ["export"]
+    build:
+      context: matchanything-export
+      dockerfile: Dockerfile
+      target: exporter
+    image: bronzeback-matchanything-onnx-export:debian13
+    init: true
+    network_mode: none
+    volumes:
+      - type: volume
+        source: matchanything-checkpoint
+        target: /input
+        read_only: true
+      - type: bind
+        source: "${MATCHANYTHING_OUTPUT_DIR:-./models}"
+        target: /output
+        bind:
+          create_host_path: false
+    depends_on:
+      matchanything-ckpt-download:
+        condition: service_completed_successfully
+    restart: "no"
+
+  ardupilot:
+    platform: "${TARGET_PLATFORM:-linux/amd64}"
+    build:
+      context: ardupilot
+      dockerfile: Dockerfile
+      args:
+        ARDUPILOT_REF: "${ARDUPILOT_REF:-Plane-4.7.2}"
+        ARDUPILOT_UID: "${ARDUPILOT_UID:-1000}"
+        ARDUPILOT_GID: "${ARDUPILOT_GID:-1000}"
+    image: bronzeback-ardupilot:debian13
+    init: true
+    ports:
+      - "127.0.0.1:14552:14552/udp"
+    environment:
+      DISPLAY: "${DISPLAY:-:0}"
+      NO_AT_BRIDGE: "1"
+      SITL_RITW_TERMINAL: bash
+      ARDUPILOT_AUTO_TAKEOFF: "${ARDUPILOT_AUTO_TAKEOFF:-true}"
+      ARDUPILOT_TAKEOFF_ALTITUDE: "${ARDUPILOT_TAKEOFF_ALTITUDE:-100}"
+      SIM_VEHICLE_CUSTOM_LOCATION: "${SIM_VEHICLE_CUSTOM_LOCATION:-60.169500599595246,24.83044764433049,1,0}"
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    devices:
+      - "${BRONZEBACK_VIDEO_DEVICE:-/dev/video10}:/dev/video10"
+    group_add:
+      - video
+    volumes:
+      - type: bind
+        source: /tmp/.X11-unix
+        target: /tmp/.X11-unix
+        read_only: true
+      - ardupilot-state:/var/lib/ardupilot
+    depends_on:
+      gis:
+        condition: service_healthy
+    restart: unless-stopped
+    stop_grace_period: 10s
+
+volumes:
+  bronzeback-data:
+  ardupilot-state:
+  matchanything-checkpoint:
+  matchanything-model:

@@ -1,0 +1,25 @@
+build/
+
+
+*.jp2
+
+
+__pycache__/
+
+
+dist/
+
+*.egg-info/
+
+
+.vscode/
+
+# MAVLink and ArduPilot SITL runtime output.
+/mav.*
+/eeprom.bin
+/logs/
+/terrain/
+
+*.ckpt
+*.onnx
+/compose/models/

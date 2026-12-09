@@ -1,0 +1,44 @@
+#!/bin/bash
+set -euo pipefail
+
+if [[ -z "${DISPLAY:-}" ]]; then
+    printf 'DISPLAY must point to an X11 display (usually :0).\n' >&2
+    exit 2
+fi
+if [[ ! -d /tmp/.X11-unix ]]; then
+    printf '/tmp/.X11-unix is not mounted; MAVProxy cannot open its console or map.\n' >&2
+    exit 2
+fi
+
+: "${ARDUPILOT_AUTO_TAKEOFF:=true}"
+: "${ARDUPILOT_TAKEOFF_ALTITUDE:=100}"
+: "${SIM_VEHICLE_CUSTOM_LOCATION:=60.169500599595246,24.83044764433049,1,0}"
+case $ARDUPILOT_AUTO_TAKEOFF in
+    true)
+        /usr/local/lib/bronzeback/auto-takeoff.py \
+            --port 14553 --altitude "$ARDUPILOT_TAKEOFF_ALTITUDE" &
+        ;;
+    false) ;;
+    *) printf 'ARDUPILOT_AUTO_TAKEOFF must be true or false\n' >&2; exit 2 ;;
+esac
+
+# For SITL need v4l2loopback device on host (mounted into the container).
+#
+# For example run below command on host:
+#
+# sudo modprobe v4l2loopback video_nr=10 exclusive_caps=1
+#
+# Need https://github.com/hmakelin/MAVProxy with map3d module modifications 
+# from "bronzeback" branch
+#
+exec sim_vehicle.py \
+    --vehicle ArduPlane \
+    --console \
+    --frame quadplane \
+    --custom-location "$SIM_VEHICLE_CUSTOM_LOCATION" \
+    --add-param-file /usr/local/share/bronzeback/ardupilot-ekf3.parm \
+    --map \
+    --no-rebuild \
+    --use-dir /var/lib/ardupilot \
+    --mavproxy-args='--daemon --out=udp:host.docker.internal:14550 --out=udp:host.docker.internal:14551 --out=udpin:0.0.0.0:14552 --out=udp:127.0.0.1:14553 --load-module map3d --cmd "map3d view down; map3d set positionsource sitl; map3d set videoview down; map3d set mountyaw 0; map3d set videofovaxis horizontal; map3d set videofov 90; map3d video start /dev/video10"' \
+    "$@"

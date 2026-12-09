@@ -1,0 +1,24 @@
+[Unit]
+Description=Bronzeback visual positioning pipeline
+Documentation=file:///usr/share/doc/bronzeback-core/README.md
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=bronzeback
+Group=bronzeback
+SupplementaryGroups=video
+EnvironmentFile=-/etc/default/bronzeback-core
+ExecStart=/usr/lib/bronzeback/bronzeback-core
+Restart=on-failure
+RestartSec=5
+TimeoutStopSec=15
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectHome=yes
+ProtectSystem=strict
+ReadWritePaths=/var/lib/bronzeback
+
+[Install]
+WantedBy=multi-user.target

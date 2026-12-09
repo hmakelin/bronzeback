@@ -1,0 +1,145 @@
+#!/bin/bash
+# Integration test; requires GDAL >= 3.9 with COG, GPKG, and GTI drivers.
+set -euo pipefail
+
+script_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
+indexer=$script_dir/../bin/bronzeback-indexer
+root=$(mktemp -d)
+trap 'rm -rf -- "$root"' EXIT
+
+export BRONZEBACK_INCOMING_DIR=$root/webdav
+export BRONZEBACK_MANAGED_DIR=$root/managed
+export BRONZEBACK_INDEX_DIR=$root/index
+export BRONZEBACK_READY_FILE=$root/index/.ready
+export BRONZEBACK_INDEX_DEBOUNCE=1
+export BRONZEBACK_INDEX_MAX_DELAY=2
+mkdir -p \
+    "$root/webdav/orthoimagery/area with spaces" \
+    "$root/managed/orthoimagery" \
+    "$root/index" \
+    "$root/bin"
+
+ortho_index=$root/index/orthoimagery.gti.gpkg
+ortho_source="$root/webdav/orthoimagery/area with spaces/Image.TIF"
+
+run_once() {
+    bash "$indexer" --once >"$root/stdout" 2>"$root/stderr"
+}
+
+assert_count() {
+    if [[ ! -s $1 ]]; then
+        cat "$root/stderr" >&2
+        printf 'expected catalog is missing: %s\n' "$1" >&2
+        return 1
+    fi
+    ogrinfo -al -so "$1" >"$root/ogrinfo"
+    grep -qx "Feature Count: $2" "$root/ogrinfo"
+}
+
+assert_cog() {
+    local info
+    if [[ ! -s $1 ]]; then
+        cat "$root/stderr" >&2
+        printf 'expected COG is missing: %s\n' "$1" >&2
+        return 1
+    fi
+    info=$(gdalinfo "$1")
+    grep -q '^Driver: GTiff/GeoTIFF' <<<"$info"
+    grep -q 'LAYOUT=COG' <<<"$info"
+    grep -q 'COMPRESSION=' <<<"$info"
+    grep -q 'Block=' <<<"$info"
+    grep -q 'Overviews:' <<<"$info"
+    gdalsrsinfo -o epsg "$1" | grep -q 'EPSG:4326'
+}
+
+gdal_create -q -of GTiff -outsize 1024 1024 -bands 3 \
+    -burn 42 -a_srs EPSG:3857 \
+    -a_ullr 2671667 8625823 2675229 8622261 "$ortho_source"
+printf 'not a raster\n' >"$root/webdav/orthoimagery/unsupported.txt"
+cp "$ortho_source" "$root/webdav/.hidden.TIF"
+run_once
+
+ortho_cog="$root/managed/orthoimagery/area with spaces/Image.TIF.tif"
+grep -Fq "processing $ortho_source" "$root/stdout"
+assert_cog "$ortho_cog"
+[[ $(stat -c '%a' "$ortho_cog") == 640 ]]
+grep -q 'ignoring unsupported or non-raster input' "$root/stderr"
+[[ ! -e $root/managed/orthoimagery/.hidden.TIF.tif ]]
+
+assert_count "$ortho_index" 1
+[[ -f $BRONZEBACK_READY_FILE ]]
+gdalinfo "$ortho_index" | grep -q '^Driver: GTI/'
+ogrinfo -al "$ortho_index" | grep -Fq "location (String) = $ortho_cog"
+ogrinfo -al -so "$ortho_index" | grep -q 'src_srs: String'
+
+gdal_translate -q -projwin 24.002 60.998 24.01 60.99 \
+    -projwin_srs EPSG:4326 -of GTiff "$ortho_index" "$root/ortho-window.tif"
+gdalinfo -stats "$root/ortho-window.tif" | grep -q 'STATISTICS_MEAN=42'
+
+gdal_create -q -of GTiff -outsize 1024 1024 -bands 3 \
+    -burn 43 -a_srs EPSG:3857 \
+    -a_ullr 2671667 8625823 2675229 8622261 "$ortho_source"
+run_once
+gdalinfo -stats "$ortho_cog" | grep -q 'STATISTICS_MEAN=43'
+
+cp "$ortho_cog" "$root/valid-cog"
+printf 'replacement is invalid\n' >"$ortho_source"
+run_once
+cmp "$ortho_cog" "$root/valid-cog"
+assert_count "$ortho_index" 1
+[[ ! -e $BRONZEBACK_READY_FILE ]]
+gdalinfo "$ortho_index" | grep -q '^Driver: GTI/'
+cp "$root/valid-cog" "$ortho_source"
+
+gdal_create -q -of GTiff -outsize 16 16 -bands 1 -burn 7 \
+    -a_srs EPSG:4326 -a_ullr 25 61 25.01 60.99 \
+    "$root/webdav/orthoimagery/index-failure.bin"
+cat >"$root/bin/fail-gdaltindex" <<'EOF'
+#!/bin/sh
+exit 1
+EOF
+chmod +x "$root/bin/fail-gdaltindex"
+cat >"$root/bin/fail-gdalwarp" <<'EOF'
+#!/bin/sh
+exit 1
+EOF
+chmod +x "$root/bin/fail-gdalwarp"
+BRONZEBACK_GDALWARP=$root/bin/fail-gdalwarp run_once
+[[ ! -e $BRONZEBACK_READY_FILE ]]
+grep -q 'FAILED to convert or validate' "$root/stderr"
+cp "$ortho_index" "$root/valid-ortho-index"
+BRONZEBACK_GDALTINDEX=$root/bin/fail-gdaltindex run_once
+cmp "$ortho_index" "$root/valid-ortho-index"
+grep -q 'keeping the previous catalog' "$root/stderr"
+[[ ! -e $BRONZEBACK_READY_FILE ]]
+
+rm "$root/webdav/orthoimagery/index-failure.bin"
+cp "$root/valid-cog" "$ortho_source"
+mv "$ortho_source" "$root/webdav/orthoimagery/renamed image.tif"
+run_once
+[[ ! -e $ortho_cog ]]
+[[ -f $BRONZEBACK_READY_FILE ]]
+renamed_ortho="$root/managed/orthoimagery/renamed image.tif.tif"
+[[ -s $renamed_ortho ]]
+assert_count "$ortho_index" 1
+ogrinfo -al "$ortho_index" | grep -Fq "location (String) = $renamed_ortho"
+
+rm "$root/webdav/orthoimagery/renamed image.tif" "$root/webdav/orthoimagery/unsupported.txt"
+run_once
+[[ ! -e $renamed_ortho ]]
+[[ ! -e $ortho_cog ]]
+[[ ! -e $ortho_index ]]
+[[ ! -e $root/index/elevation.gti.gpkg ]]
+[[ ! -e $BRONZEBACK_READY_FILE ]]
+
+grep -q '^Depends: adduser,$' "$script_dir/../debian/control"
+if grep -Eiq 'apache|webdav|mapserver|mapcache|wms|wmts' "$script_dir/../debian/control"; then
+    printf 'map service dependency unexpectedly present\n' >&2
+    exit 1
+fi
+grep -q '^PrivateNetwork=yes$' \
+    "$script_dir/../debian/bronzeback-gis.bronzeback-indexer.service"
+grep -q '^RestrictAddressFamilies=AF_UNIX$' \
+    "$script_dir/../debian/bronzeback-gis.bronzeback-indexer.service"
+
+printf 'PASS: managed COGs, local GTI queries, reconciliation, failures, and paths\n'

@@ -1,0 +1,24 @@
+[Unit]
+Description=bronzeback managed raster COG and GTI maintenance
+Documentation=file:///usr/share/doc/bronzeback-gis/README.md
+After=local-fs.target
+
+[Service]
+Type=simple
+User=bronzeback-gis
+Group=bronzeback-gis
+EnvironmentFile=-/etc/default/bronzeback
+ExecStart=/usr/lib/bronzeback/bronzeback-indexer
+Restart=on-failure
+RestartSec=10
+TimeoutStopSec=30
+NoNewPrivileges=yes
+PrivateDevices=yes
+PrivateNetwork=yes
+PrivateTmp=yes
+ProtectHome=yes
+ProtectSystem=full
+RestrictAddressFamilies=AF_UNIX
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,17 @@
+Source: bronzeback-gis
+Section: science
+Priority: optional
+Maintainer: Harri Makelin <hmakelin@protonmail.com>
+Build-Depends: debhelper-compat (= 13)
+Standards-Version: 4.6.2
+Rules-Requires-Root: no
+
+Package: bronzeback-gis
+Architecture: all
+Depends: adduser,
+         gdal-bin (>= 3.9),
+         inotify-tools,
+         ${misc:Depends}
+Description: managed COGs and local GDAL GTI catalogs
+ Converts local orthoimagery to managed WGS84 Cloud Optimized GeoTIFFs
+ and maintains an atomic GDAL GTI catalog.

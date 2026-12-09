@@ -1,0 +1,252 @@
+#!/bin/bash
+# Convert incoming rasters to managed COGs and maintain local GTI catalogs.
+set -euo pipefail
+
+INCOMING_DIR=${BRONZEBACK_INCOMING_DIR:-/var/lib/bronzeback/incoming}
+MANAGED_DIR=${BRONZEBACK_MANAGED_DIR:-/var/lib/bronzeback/managed}
+INDEX_DIR=${BRONZEBACK_INDEX_DIR:-/var/lib/bronzeback/index}
+ORTHO_INDEX=${BRONZEBACK_ORTHO_INDEX:-$INDEX_DIR/orthoimagery.gti.gpkg}
+COMPRESSION=${BRONZEBACK_COMPRESSION:-DEFLATE}
+BLOCK_SIZE=${BRONZEBACK_BLOCK_SIZE:-512}
+ORTHO_RESAMPLING=${BRONZEBACK_ORTHO_RESAMPLING:-cubic}
+DEBOUNCE=${BRONZEBACK_INDEX_DEBOUNCE:-5}
+MAX_DELAY=${BRONZEBACK_INDEX_MAX_DELAY:-60}
+read -r -a WARP_ARGS <<< "${BRONZEBACK_GDALWARP_ARGS:-}"
+read -r -a INDEX_ARGS <<< "${BRONZEBACK_GDALTINDEX_ARGS:--write_absolute_path -tileindex location -t_srs EPSG:4326 -src_srs_name src_srs}"
+GDALINFO=${BRONZEBACK_GDALINFO:-gdalinfo}
+GDALWARP=${BRONZEBACK_GDALWARP:-gdalwarp}
+GDALTINDEX=${BRONZEBACK_GDALTINDEX:-gdaltindex}
+OGRINFO=${BRONZEBACK_OGRINFO:-ogrinfo}
+INOTIFYWAIT=${BRONZEBACK_INOTIFYWAIT:-inotifywait}
+
+log() { printf '%s\n' "$*"; }
+error() { log "error: $*" >&2; }
+die() { error "$*"; exit 1; }
+
+for tool in "$GDALINFO" "$GDALWARP" "$GDALTINDEX" "$OGRINFO"; do
+    command -v "$tool" >/dev/null || die "'$tool' not found"
+done
+if [[ ${1:-} != --once ]]; then
+    command -v "$INOTIFYWAIT" >/dev/null || die "'$INOTIFYWAIT' not found"
+fi
+
+[[ -d $INCOMING_DIR ]] || die "incoming directory $INCOMING_DIR does not exist"
+[[ -d $MANAGED_DIR ]] || die "managed directory $MANAGED_DIR does not exist"
+[[ -d $INDEX_DIR ]] || die "index directory $INDEX_DIR does not exist"
+INCOMING_DIR=$(realpath -- "$INCOMING_DIR")
+MANAGED_DIR=$(realpath -- "$MANAGED_DIR")
+INDEX_DIR=$(realpath -- "$INDEX_DIR")
+ORTHO_INDEX=$(realpath -m -- "$ORTHO_INDEX")
+ORTHO_SOURCE=$INCOMING_DIR/orthoimagery
+ORTHO_MANAGED=$MANAGED_DIR/orthoimagery
+
+[[ -d $ORTHO_SOURCE ]] || die "incoming directory must contain an orthoimagery directory"
+[[ -d $ORTHO_MANAGED ]] || die "managed directory must contain an orthoimagery directory"
+[[ $MANAGED_DIR != "$INCOMING_DIR" && $MANAGED_DIR != "$INCOMING_DIR"/* ]] \
+    || die "managed directory must be outside incoming directory"
+[[ $INDEX_DIR != "$INCOMING_DIR" && $INDEX_DIR != "$INCOMING_DIR"/* ]] \
+    || die "index directory must be outside incoming directory"
+[[ $INDEX_DIR != "$MANAGED_DIR" && $INDEX_DIR != "$MANAGED_DIR"/* ]] \
+    || die "index directory must be separate from managed directory"
+[[ $ORTHO_INDEX == "$INDEX_DIR"/* ]] || die "catalog must be inside index directory"
+[[ $BLOCK_SIZE =~ ^[1-9][0-9]*$ ]] || die "block size must be a positive integer"
+[[ $DEBOUNCE =~ ^[1-9][0-9]*$ ]] || die "debounce must be a positive integer"
+[[ $MAX_DELAY =~ ^[0-9]+$ ]] || die "max delay must be a non-negative integer"
+
+ignored_path() {
+    local path=$1 relative basename
+    relative=${path#"$INCOMING_DIR"/}
+    basename=${path##*/}
+    [[ /$relative == */.* ]] && return 0
+    case ${basename,,} in
+        *~|*.aux.xml|*.crdownload|*.msk|*.ovr|*.part|*.partial|*.swp|*.tmp|*.tfw|*.wld)
+            return 0
+            ;;
+    esac
+    return 1
+}
+
+inspect_source() {
+    local source=$1 info
+    if ! info=$("$GDALINFO" -json "$source" 2>/dev/null | tr -d '[:space:]'); then
+        error "ignoring unsupported or non-raster input: $source"
+        return 1
+    fi
+    if [[ $info != *'"size":['* || $info != *'"bands":['* ]]; then
+        error "ignoring unsupported or non-raster input: $source"
+        return 1
+    fi
+    if [[ $info != *'"geoTransform":['* ]]; then
+        error "ignoring ungeoreferenced input without a geotransform: $source"
+        return 1
+    fi
+    if [[ $info != *'"coordinateSystem":{'* || $info != *'"wkt":'* ]]; then
+        error "ignoring input without a source CRS: $source"
+        return 1
+    fi
+}
+
+validate_cog() {
+    local cog=$1 info
+    info=$("$GDALINFO" -json "$cog" 2>/dev/null | tr -d '[:space:]') || return 1
+    [[ $info == *'"driverShortName":"GTiff"'* ]] || return 1
+    [[ $info == *'"LAYOUT":"COG"'* ]] || return 1
+    [[ $info == *'"geoTransform":['* ]] || return 1
+    [[ $info == *'"authority":"EPSG","code":4326'* ]] || return 1
+    [[ $info == *'"block":['* ]] || return 1
+}
+
+convert_source() {
+    local source=$1 target=$2 resampling=$3 target_dir tmp
+    if ! inspect_source "$source"; then
+        case ${source,,} in
+            *.jp2|*.tif|*.tiff|*.vrt) return 1 ;;
+            *) return 2 ;;
+        esac
+    fi
+    target_dir=${target%/*}
+    mkdir -p -- "$target_dir" || return 1
+    tmp=$(mktemp -p "$target_dir" .bronzeback-cog.XXXXXX.tif) || return 1
+    if "$GDALWARP" -q -overwrite -of COG -t_srs EPSG:4326 \
+            -r "$resampling" \
+            -co "COMPRESS=$COMPRESSION" \
+            -co "BLOCKSIZE=$BLOCK_SIZE" \
+            -co BIGTIFF=IF_SAFER \
+            -co OVERVIEWS=AUTO \
+            "${WARP_ARGS[@]}" \
+            "$source" "$tmp" &&
+            validate_cog "$tmp" &&
+            chmod 0640 -- "$tmp" &&
+            mv -f -- "$tmp" "$target"; then
+        log "converted $source -> $target"
+        return 0
+    fi
+    rm -f -- "$tmp"
+    error "FAILED to convert or validate $source; keeping any previous COG"
+    return 1
+}
+
+reconcile_class() {
+    local label=$1 source_root=$2 managed_root=$3 resampling=$4 force=$5
+    local source relative target managed relative_managed status=0
+    declare -A expected=()
+
+    while IFS= read -r -d '' source; do
+        ignored_path "$source" && continue
+        relative=${source#"$source_root"/}
+        target=$managed_root/$relative.tif
+        expected["$target"]=1
+        if (( force )) || [[ ! -e $target || $source -nt $target ]]; then
+            log "processing $source"
+            if convert_source "$source" "$target" "$resampling"; then
+                :
+            else
+                [[ $? == 2 ]] || status=1
+            fi
+        fi
+    done < <(find "$source_root" -mindepth 1 -name '.*' -prune -o -type f -print0 | sort -z)
+
+    while IFS= read -r -d '' managed; do
+        relative_managed=${managed#"$managed_root"/}
+        [[ /$relative_managed == */.* ]] && continue
+        if [[ -z ${expected["$managed"]+present} ]]; then
+            rm -f -- "$managed"
+            log "removed COG for deleted $label source: $managed"
+        elif ! chmod 0640 -- "$managed"; then
+            error "FAILED to make managed COG group-readable: $managed"
+            status=1
+        fi
+    done < <(find "$managed_root" -mindepth 1 -type f -print0)
+    find "$managed_root" -mindepth 1 -depth -type d -empty -delete
+    return "$status"
+}
+
+rebuild_index() {
+    local label=$1 source_root=$2 index=$3 staging tmp status=0
+    local files=() file info
+    while IFS= read -r -d '' file; do
+        if validate_cog "$file"; then
+            files+=("$file")
+        else
+            error "ignoring invalid managed COG while indexing: $file"
+        fi
+    done < <(find "$source_root" -mindepth 1 -name '.*' -prune -o -type f -name '*.tif' -print0 | sort -z)
+
+    if (( ${#files[@]} == 0 )); then
+        rm -f -- "$index"
+        log "no managed $label COGs; removed $index"
+        return
+    fi
+
+    staging=$(mktemp -d -p "$INDEX_DIR" .bronzeback-index.XXXXXX)
+    tmp=$staging/catalog.gti.gpkg
+    if printf '%s\0' "${files[@]}" |
+            xargs -0 "$GDALTINDEX" -f GPKG "${INDEX_ARGS[@]}" "$tmp" &&
+            [[ -s $tmp ]] &&
+            "$OGRINFO" -al -so "$tmp" 2>/dev/null |
+                grep -qx "Feature Count: ${#files[@]}" &&
+            info=$("$GDALINFO" "$tmp" 2>/dev/null) &&
+            grep -q '^Driver: GTI/' <<< "$info" &&
+            mv -f -- "$tmp" "$index"; then
+        log "indexed ${#files[@]} managed $label COGs -> $index"
+    else
+        error "FAILED to rebuild or validate $index; keeping the previous catalog"
+        status=1
+    fi
+    rm -rf -- "$staging"
+    return "$status"
+}
+
+reconcile() {
+    local force=${1:-0} status=0
+    if [[ -n ${BRONZEBACK_READY_FILE:-} ]]; then
+        rm -f -- "$BRONZEBACK_READY_FILE"
+    fi
+    log 'Preparing orthoimagery COGs and catalog'
+    reconcile_class orthoimagery "$ORTHO_SOURCE" "$ORTHO_MANAGED" \
+        "$ORTHO_RESAMPLING" "$force" || status=1
+    rebuild_index orthoimagery "$ORTHO_MANAGED" "$ORTHO_INDEX" || status=1
+    if [[ -n ${BRONZEBACK_READY_FILE:-} ]]; then
+        if (( status == 0 )) && [[ -s $ORTHO_INDEX ]]; then
+            : >"$BRONZEBACK_READY_FILE"
+            log 'Orthoimagery preparation complete'
+        else
+            error 'Orthoimagery preparation incomplete; GIS is not ready'
+        fi
+    fi
+}
+
+if [[ ${1:-} == --once ]]; then
+    reconcile 1
+    exit
+elif (( $# != 0 )); then
+    die "usage: ${0##*/} [--once]"
+fi
+
+exec {events}< <(exec "$INOTIFYWAIT" -m -r -q \
+    -e close_write -e moved_to -e moved_from -e delete -e create \
+    --format '%e|%w%f' -- "$INCOMING_DIR")
+log "watching $INCOMING_DIR; managed COGs in $MANAGED_DIR; catalogs in $INDEX_DIR"
+reconcile 1
+
+dirty_since=
+while :; do
+    if IFS= read -r -t "$DEBOUNCE" -u "$events" line; then
+        path=${line#*|}
+        if ! ignored_path "$path"; then
+            dirty_since=${dirty_since:-$SECONDS}
+        fi
+        if [[ -n $dirty_since ]] &&
+                (( MAX_DELAY > 0 && SECONDS - dirty_since >= MAX_DELAY )); then
+            dirty_since=
+            reconcile 1
+        fi
+    elif (( $? > 128 )); then
+        if [[ -n $dirty_since ]]; then
+            dirty_since=
+            reconcile 1
+        fi
+    else
+        die "inotifywait stopped unexpectedly"
+    fi
+done

@@ -1,0 +1,5 @@
+<VRTDataset rasterXSize="36000000" rasterYSize="18000000">
+  <SRS>EPSG:4326</SRS>
+  <GeoTransform>-180, 0.00001, 0, 90, 0, -0.00001</GeoTransform>
+  <VRTRasterBand dataType="Float32" band="1"/>
+</VRTDataset>

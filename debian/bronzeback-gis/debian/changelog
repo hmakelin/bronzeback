@@ -1,0 +1,7 @@
+bronzeback-gis (1.0.0) unstable; urgency=medium
+
+  * Initial public release of the local imagery indexer.
+  * Convert georeferenced imagery to WGS84 Cloud Optimized GeoTIFFs.
+  * Maintain a validated local GDAL GTI catalog.
+
+ -- Harri Makelin <hmakelin@protonmail.com>  Wed, 09 Dec 2026 12:44:57 +0000

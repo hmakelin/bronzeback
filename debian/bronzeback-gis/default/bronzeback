@@ -1,0 +1,22 @@
+# Configuration for bronzeback-gis. Restart bronzeback-indexer after editing.
+
+# Source tree containing orthoimagery rasters.
+#BRONZEBACK_INCOMING_DIR=/var/lib/bronzeback/incoming
+
+# Service-owned generated COG tree and separate GTI catalog directory.
+#BRONZEBACK_MANAGED_DIR=/var/lib/bronzeback/managed
+#BRONZEBACK_INDEX_DIR=/var/lib/bronzeback/index
+#BRONZEBACK_ORTHO_INDEX=/var/lib/bronzeback/index/orthoimagery.gti.gpkg
+
+# COG creation settings.
+#BRONZEBACK_COMPRESSION=DEFLATE
+#BRONZEBACK_BLOCK_SIZE=512
+#BRONZEBACK_ORTHO_RESAMPLING=cubic
+#BRONZEBACK_GDALWARP_ARGS=
+
+# GTI options preserve absolute locations, WGS84 footprints, and source SRS.
+#BRONZEBACK_GDALTINDEX_ARGS="-write_absolute_path -tileindex location -t_srs EPSG:4326 -src_srs_name src_srs"
+
+# Event coalescing settings in seconds. Zero max delay disables the maximum.
+#BRONZEBACK_INDEX_DEBOUNCE=5
+#BRONZEBACK_INDEX_MAX_DELAY=60

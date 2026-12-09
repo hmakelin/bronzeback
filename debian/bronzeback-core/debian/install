@@ -1,0 +1,3 @@
+bin/bronzeback-core usr/lib/bronzeback/
+data/flat-zero.vrt usr/share/bronzeback/
+default/bronzeback-core etc/default/

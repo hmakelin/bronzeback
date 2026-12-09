@@ -1,0 +1,47 @@
+#!/bin/bash
+set -euo pipefail
+
+root=/var/lib/bronzeback
+if (( $# > 1 )) || [[ ${1:-} != "" && ${1:-} != --refresh ]]; then
+    printf 'Usage: download-maps [--refresh]\n' >&2
+    exit 2
+fi
+if [[ ${1:-} != --refresh && -d $root/incoming/orthoimagery \
+    && ! -L $root/incoming/orthoimagery && ! -e $root/incoming/elevation ]] \
+    && [[ -n $(find "$root/incoming/orthoimagery" -type f -iname '*.jp2' -size +0c -print -quit) ]] \
+    && [[ -z $(find "$root/incoming" ! -type d ! -type f -print -quit) ]]; then
+    printf 'Using cached maps in %s/incoming\n' "$root"
+    exit 0
+fi
+mkdir -p "$root"
+work=$(mktemp -d "$root/.maps-download.XXXXXX")
+cleanup() {
+    if [[ -d $work/previous && ! -e $root/incoming ]]; then
+        mv "$work/previous" "$root/incoming"
+    fi
+    rm -rf "$work"
+}
+trap cleanup EXIT
+
+mkdir "$work/incoming"
+gdown --folder --retries 3 --output "$work/incoming/orthoimagery" \
+    'https://drive.google.com/drive/folders/1l_FBE2f5VPE_PMERi8tATkP2K4n-CzBu'
+[[ -d $work/incoming/orthoimagery && ! -L $work/incoming/orthoimagery ]] \
+    || { printf 'Missing orthoimagery directory in Drive download\n' >&2; exit 1; }
+if [[ -n $(find "$work/incoming" ! -type d ! -type f -print -quit) ]]; then
+    printf 'Drive download contains links or special files\n' >&2
+    exit 1
+fi
+[[ -n $(find "$work/incoming/orthoimagery" -type f -iname '*.jp2' -size +0c -print -quit) ]] \
+    || { printf 'No JP2 files in Drive folder\n' >&2; exit 1; }
+chmod -R a+rX "$work/incoming"
+if [[ -d $root/incoming/orthoimagery && ! -e $root/incoming/elevation ]] \
+    && diff -qr "$work/incoming" "$root/incoming" >/dev/null; then
+    printf 'Drive maps unchanged; keeping %s/incoming\n' "$root"
+    exit 0
+fi
+if [[ -e $root/incoming ]]; then
+    mv "$root/incoming" "$work/previous"
+fi
+mv "$work/incoming" "$root/incoming"
+printf 'Maps downloaded to %s/incoming\n' "$root"
