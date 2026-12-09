@@ -90,7 +90,7 @@ downloading them again. A failed or empty download retains the previous tree.
 The `gis` service converts the downloaded rasters to managed COGs and a local
 GTI catalog. Core, ArduPilot, and the matches viewer wait for GIS to finish
 converting and indexing the imagery successfully. The first preparation can
-take a long time; follow its progress with:
+take a long time; subsequent starts reuse current COGs. Follow progress with:
 
 ```sh
 docker compose -f compose/docker-compose.yaml logs -f gis

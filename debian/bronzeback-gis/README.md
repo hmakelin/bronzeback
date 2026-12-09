@@ -36,7 +36,11 @@ sudo systemctl restart bronzeback-indexer
 journalctl -fu bronzeback-indexer
 ```
 
-At startup the service reconciles the complete source and generated trees.
+At startup the service reconciles the complete source and generated trees,
+reusing valid COGs that are newer than their sources. Missing, invalid, or
+outdated COGs are converted again. Changes to COG conversion settings trigger
+reconversion on restart. On the first startup after upgrading to this behavior,
+existing COGs are reused and the current settings are recorded for later checks.
 Thereafter it handles recursive create, completed-write, move, replacement,
 and deletion events. Hidden files, common temporary/GDAL sidecars, directories,
 unsupported datasets, and non-raster datasets are ignored. A source must have

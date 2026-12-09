@@ -68,6 +68,36 @@ grep -q 'ignoring unsupported or non-raster input' "$root/stderr"
 
 assert_count "$ortho_index" 1
 [[ -f $BRONZEBACK_READY_FILE ]]
+inode=$(stat -c %i "$ortho_cog")
+rm "$BRONZEBACK_READY_FILE"
+rm "$root/index/.cog-config-sha256"
+if BRONZEBACK_INOTIFYWAIT=/bin/true BRONZEBACK_GDALWARP=/bin/false \
+    bash "$indexer" >"$root/startup-stdout" 2>"$root/startup-stderr"; then
+    printf 'Stopped watcher unexpectedly succeeded\n' >&2
+    exit 1
+fi
+[[ $(stat -c %i "$ortho_cog") == "$inode" ]]
+[[ -f $BRONZEBACK_READY_FILE ]]
+[[ -s $root/index/.cog-config-sha256 ]]
+grep -q 'watching' "$root/startup-stdout"
+grep -q 'inotifywait stopped unexpectedly' "$root/startup-stderr"
+if BRONZEBACK_INOTIFYWAIT=/bin/true BRONZEBACK_COMPRESSION=LZW \
+    bash "$indexer" >"$root/startup-stdout" 2>"$root/startup-stderr"; then
+    printf 'Stopped watcher unexpectedly succeeded\n' >&2
+    exit 1
+fi
+[[ $(stat -c %i "$ortho_cog") != "$inode" ]]
+[[ -f $BRONZEBACK_READY_FILE ]]
+grep -q 'COG settings changed' "$root/startup-stdout"
+gdalinfo "$ortho_cog" | grep -q 'COMPRESSION=LZW'
+printf 'invalid cached COG\n' >"$ortho_cog"
+if BRONZEBACK_INOTIFYWAIT=/bin/true BRONZEBACK_COMPRESSION=LZW \
+    bash "$indexer" >"$root/startup-stdout" 2>"$root/startup-stderr"; then
+    printf 'Stopped watcher unexpectedly succeeded\n' >&2
+    exit 1
+fi
+[[ -f $BRONZEBACK_READY_FILE ]]
+assert_cog "$ortho_cog"
 gdalinfo "$ortho_index" | grep -q '^Driver: GTI/'
 ogrinfo -al "$ortho_index" | grep -Fq "location (String) = $ortho_cog"
 ogrinfo -al -so "$ortho_index" | grep -q 'src_srs: String'
@@ -79,7 +109,12 @@ gdalinfo -stats "$root/ortho-window.tif" | grep -q 'STATISTICS_MEAN=42'
 gdal_create -q -of GTiff -outsize 1024 1024 -bands 3 \
     -burn 43 -a_srs EPSG:3857 \
     -a_ullr 2671667 8625823 2675229 8622261 "$ortho_source"
-run_once
+if BRONZEBACK_INOTIFYWAIT=/bin/true BRONZEBACK_COMPRESSION=LZW \
+    bash "$indexer" >"$root/startup-stdout" 2>"$root/startup-stderr"; then
+    printf 'Stopped watcher unexpectedly succeeded\n' >&2
+    exit 1
+fi
+[[ -f $BRONZEBACK_READY_FILE ]]
 gdalinfo -stats "$ortho_cog" | grep -q 'STATISTICS_MEAN=43'
 
 cp "$ortho_cog" "$root/valid-cog"

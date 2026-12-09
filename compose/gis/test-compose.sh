@@ -51,8 +51,11 @@ EOF
 "${compose[@]}" exec -T gis test ! -e /var/lib/bronzeback/index/elevation.gti.gpkg
 docker run --rm --entrypoint test -v "${project}_bronzeback-data:/var/lib/bronzeback:ro" \
   "$image" -r /var/lib/bronzeback/index/orthoimagery.gti.gpkg
+cog=/var/lib/bronzeback/managed/orthoimagery/image.jp2.tif
+inode=$("${compose[@]}" exec -T gis stat -c %i "$cog")
 TEST_FAIL_DOWNLOAD=1 "${compose[@]}" up -d --wait --wait-timeout 180 --force-recreate gis
 "${compose[@]}" logs download-maps | grep -q 'Using cached maps'
+[[ $("${compose[@]}" exec -T gis stat -c %i "$cog") == "$inode" ]]
 if TEST_FAIL_DOWNLOAD=1 \
     "${failed_compose[@]}" up -d --wait --wait-timeout 60 gis; then
   printf 'Compose unexpectedly accepted a failed map download\n' >&2

@@ -39,6 +39,9 @@ INDEX_DIR=$(realpath -- "$INDEX_DIR")
 ORTHO_INDEX=$(realpath -m -- "$ORTHO_INDEX")
 ORTHO_SOURCE=$INCOMING_DIR/orthoimagery
 ORTHO_MANAGED=$MANAGED_DIR/orthoimagery
+COG_CONFIG_FILE=$INDEX_DIR/.cog-config-sha256
+COG_CONFIG=$(printf '%s\0' "$COMPRESSION" "$BLOCK_SIZE" "$ORTHO_RESAMPLING" "${WARP_ARGS[@]}" | sha256sum)
+COG_CONFIG=${COG_CONFIG%% *}
 
 [[ -d $ORTHO_SOURCE ]] || die "incoming directory must contain an orthoimagery directory"
 [[ -d $ORTHO_MANAGED ]] || die "managed directory must contain an orthoimagery directory"
@@ -136,7 +139,7 @@ reconcile_class() {
         relative=${source#"$source_root"/}
         target=$managed_root/$relative.tif
         expected["$target"]=1
-        if (( force )) || [[ ! -e $target || $source -nt $target ]]; then
+        if (( force )) || [[ ! -e $target || $source -nt $target ]] || ! validate_cog "$target"; then
             log "processing $source"
             if convert_source "$source" "$target" "$resampling"; then
                 :
@@ -206,6 +209,10 @@ reconcile() {
     reconcile_class orthoimagery "$ORTHO_SOURCE" "$ORTHO_MANAGED" \
         "$ORTHO_RESAMPLING" "$force" || status=1
     rebuild_index orthoimagery "$ORTHO_MANAGED" "$ORTHO_INDEX" || status=1
+    if (( status == 0 )) && [[ -s $ORTHO_INDEX ]]; then
+        printf '%s\n' "$COG_CONFIG" >"$COG_CONFIG_FILE.tmp"
+        mv -f -- "$COG_CONFIG_FILE.tmp" "$COG_CONFIG_FILE"
+    fi
     if [[ -n ${BRONZEBACK_READY_FILE:-} ]]; then
         if (( status == 0 )) && [[ -s $ORTHO_INDEX ]]; then
             : >"$BRONZEBACK_READY_FILE"
@@ -227,7 +234,12 @@ exec {events}< <(exec "$INOTIFYWAIT" -m -r -q \
     -e close_write -e moved_to -e moved_from -e delete -e create \
     --format '%e|%w%f' -- "$INCOMING_DIR")
 log "watching $INCOMING_DIR; managed COGs in $MANAGED_DIR; catalogs in $INDEX_DIR"
-reconcile 1
+startup_force=0
+if [[ -f $COG_CONFIG_FILE && $(<"$COG_CONFIG_FILE") != "$COG_CONFIG" ]]; then
+    log 'COG settings changed; rebuilding managed imagery'
+    startup_force=1
+fi
+reconcile "$startup_force"
 
 dirty_since=
 while :; do
