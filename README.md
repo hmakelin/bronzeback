@@ -1,5 +1,7 @@
 # Bronzeback
 
+https://github.com/user-attachments/assets/595cffb4-8b23-487e-9500-226ddc88a1b4
+
 > **Warning:** Bronzeback does not provide an elevation reference or terrain
 > clearance. Use an independent solution, such as a properly configured
 > ArduPilot terrain-following feature. Bronzeback assumes a flat zero-height
