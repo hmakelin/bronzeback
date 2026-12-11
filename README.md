@@ -63,14 +63,6 @@ README.
 
 ### GStreamer plugins
 
-The mavstream and geostream packages replace the retired
-`bronzeback-gstreamer-plugins` package. On existing installations, remove the
-old package before installing the replacements:
-
-```sh
-sudo apt remove bronzeback-gstreamer-plugins
-```
-
 On Debian Trixie, download the packages for your architecture from the
 [mavstream v1.1.1 release](https://github.com/hmakelin/mavstream/releases/tag/v1.1.1)
 and the [geostream v1.0.0 release](https://github.com/hmakelin/geostream/releases/tag/v1.0.0),
