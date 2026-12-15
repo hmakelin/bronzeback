@@ -196,8 +196,8 @@ Checkpoints and generated ONNX files are ignored by Git.
 
 ## ArduPilot SITL
 
-The `ardupilot` service builds ArduCopter SITL from the pinned ArduPilot
-release on Debian Trixie and starts a simulated conventional helicopter. It
+The `ardupilot` service builds ArduPlane SITL from the pinned ArduPilot
+release on Debian Trixie and starts a simulated quadplane. It
 opens the MAVProxy console and map on the host X11 display and sends MAVLink
 UDP packets to port 14550 on the host for another ground-control station. The
 flight controller runs in the service process tree and writes its diagnostics
@@ -224,7 +224,7 @@ different ArduPilot tag.
 
 Set `SIM_VEHICLE_CUSTOM_LOCATION` to configure the starting location, in
 `latitude,longitude,altitude,heading` format (degrees, degrees, metres above
-sea level, degrees). The default is the Keilaniemi (Espoo) helipad:
+sea level, degrees). The default is the Keilaniemi (Espoo) launch site:
 `60.169500599595246,24.83044764433049,1,0`. For example:
 
 ```sh
@@ -236,12 +236,12 @@ It can also be set in Compose's `.env` file. Changing it recreates the service
 and restarts the simulated vehicle; rebuild once to install the updated
 entrypoint. Empty or unset values use the default location.
 
-Extra arguments are passed to `sim_vehicle.py`; for
-example, this starts a coaxial helicopter instead:
+Extra arguments are passed to `sim_vehicle.py`; for example, this starts a
+conventional fixed-wing plane instead of the default quadplane:
 
 ```sh
 docker compose -f compose/docker-compose.yaml run --rm ardupilot \
-  --frame heli-dual
+  --frame plane
 ```
 
 The named `ardupilot-state` volume preserves parameters and logs between
@@ -255,4 +255,4 @@ relative takeoff altitude, or set `ARDUPILOT_AUTO_TAKEOFF=false` to retain
 manual startup. The helper retries arming while ArduPilot completes its startup
 checks and reports progress in the service logs. It also sets `RC7_OPTION=0`
 because the persistent state volume can retain a motor-interlock mapping that
-causes ArduCopter to reject takeoff while RC7 is low.
+causes ArduPlane to reject takeoff while RC7 is low.
