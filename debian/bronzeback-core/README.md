@@ -80,6 +80,6 @@ Build and install with:
 
 ```sh
 dpkg-buildpackage -us -uc -b
-sudo apt install ../bronzeback-core_1.0.0-1_all.deb
+sudo apt install ../bronzeback-core_1.0.1-1_all.deb
 sudo systemctl enable --now bronzeback-core
 ```

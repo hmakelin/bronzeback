@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.0.1 - 2026-12-19
+
+- Made model resolution and video framerate configurable in Compose.
+- Fixed the outdated ArduCopter reference in the Compose documentation.
+
 ## 1.0.0 - 2026-12-09
 
 Initial public release of Bronzeback.
