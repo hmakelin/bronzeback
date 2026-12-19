@@ -8,6 +8,9 @@ services:
       dockerfile: compose/core/Dockerfile
     image: bronzeback-core:debian13
     init: true
+    cpus: "${BRONZEBACK_CORE_CPUS:-4}"
+    mem_limit: "${BRONZEBACK_CORE_MEMORY_LIMIT:-512m}"
+    mem_reservation: "${BRONZEBACK_CORE_MEMORY_RESERVATION:-200m}"
     network_mode: host
     environment:
       BRONZEBACK_VIDEO_DEVICE: /dev/video10

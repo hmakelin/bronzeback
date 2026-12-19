@@ -41,6 +41,13 @@ BRONZEBACK_FRAMERATE=1/1 docker compose -f compose/docker-compose.yaml up -d --n
 
 Set it in Compose's `.env` file to retain it for subsequent Compose commands.
 
+On constrained systems such as a 1 GB DietPi, the core container defaults to a
+`512m` memory limit and a `200m` reservation. Override these with
+`BRONZEBACK_CORE_MEMORY_LIMIT` and `BRONZEBACK_CORE_MEMORY_RESERVATION` in
+Compose's `.env` file if the host has more memory or the matcher needs it.
+The core container is also capped at 4 CPUs by default; override this with
+`BRONZEBACK_CORE_CPUS` if the host has a different CPU count.
+
 Core uses host networking so its two GStreamer sources can receive MAVLink UDP
 telemetry directly. Forward attitude messages to port 14550 and
 `GLOBAL_POSITION_INT` messages to port 14551. Matcher position estimates are
