@@ -12,6 +12,7 @@ services:
     environment:
       BRONZEBACK_VIDEO_DEVICE: /dev/video10
       BRONZEBACK_MODEL_PATH: /opt/bronzeback/models/matchanything_eloftr.onnx
+      BRONZEBACK_FRAMERATE: "${BRONZEBACK_FRAMERATE:-5/1}"
       BRONZEBACK_VISUALIZATION_ENABLED: "${BRONZEBACK_VISUALIZATION_ENABLED:-true}"
       BRONZEBACK_VISUALIZATION_HOST: "${BRONZEBACK_VISUALIZATION_HOST:-127.0.0.1}"
       BRONZEBACK_VISUALIZATION_PORT: "${BRONZEBACK_VISUALIZATION_PORT:-5600}"
@@ -119,17 +120,23 @@ services:
     image: bronzeback-matchanything-onnx-export:debian13
     init: true
     network_mode: none
+    environment:
+      MATCHANYTHING_MODEL_HEIGHT: "${MATCHANYTHING_MODEL_HEIGHT:-288}"
+      MATCHANYTHING_MODEL_WIDTH: "${MATCHANYTHING_MODEL_WIDTH:-384}"
     entrypoint: ["/bin/sh", "-ec"]
     command:
       - |
         checksum=$$(sha256sum /input/model.ckpt)
         checksum=$${checksum%% *}
-        if [ -s /output/matchanything_eloftr.onnx ] && [ -f /output/.checkpoint-sha256 ] &&
-           [ "$$(cat /output/.checkpoint-sha256)" = "$$checksum" ]; then
+        config="$$checksum $$MATCHANYTHING_MODEL_HEIGHT $$MATCHANYTHING_MODEL_WIDTH"
+        if [ -s /output/matchanything_eloftr.onnx ] && [ -f /output/.model-config ] &&
+           [ "$$(cat /output/.model-config)" = "$$config" ]; then
           echo 'Using cached ONNX model'
         else
-          python /app/export.py --checkpoint /input/model.ckpt --output /output/matchanything_eloftr.onnx
-          printf '%s\n' "$$checksum" > /output/.checkpoint-sha256
+          rm -f /output/.model-config
+          python /app/export.py --checkpoint /input/model.ckpt --output /output/matchanything_eloftr.onnx \
+            --height "$$MATCHANYTHING_MODEL_HEIGHT" --width "$$MATCHANYTHING_MODEL_WIDTH"
+          printf '%s\n' "$$config" > /output/.model-config
         fi
     volumes:
       - matchanything-checkpoint:/input:ro

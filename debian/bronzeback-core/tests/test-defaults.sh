@@ -25,6 +25,7 @@ for property in focal-length-x=320 focal-length-y=320 \
     [[ $(grep -Fxc "$property" <<<"$output") -eq 2 ]]
 done
 grep -Fxq 'camera-mount-yaw-deg=90' <<<"$output"
+[[ $(grep -Fc 'framerate=5/1' <<<"$output") -eq 4 ]]
 
 (
     # shellcheck source=/dev/null
@@ -39,7 +40,8 @@ grep -Fxq 'camera-mount-yaw-deg=90' <<<"$output"
 output=$(env -i PATH="$tmp:/usr/bin:/bin" BRONZEBACK_DEFAULTS_FILE="$tmp/missing" \
     BRONZEBACK_VIDEO_DEVICE=/dev/null BRONZEBACK_MODEL_PATH=/etc/hosts \
     BRONZEBACK_ORTHO_DATASET=/etc/hosts \
-    BRONZEBACK_FOCAL_LENGTH_X=500 BRONZEBACK_CAMERA_MOUNT_YAW_DEG=180 \
+    BRONZEBACK_FOCAL_LENGTH_X=500 BRONZEBACK_CAMERA_MOUNT_YAW_DEG=180 BRONZEBACK_FRAMERATE=1/1 \
     bash "$root/bin/bronzeback-core")
 [[ $(grep -Fxc 'focal-length-x=500' <<<"$output") -eq 2 ]]
 grep -Fxq 'camera-mount-yaw-deg=180' <<<"$output"
+[[ $(grep -Fc 'framerate=1/1' <<<"$output") -eq 4 ]]

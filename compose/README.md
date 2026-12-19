@@ -32,6 +32,15 @@ core starts. Bronzeback does not provide terrain clearance or an elevation
 reference; see the [core warning](../debian/bronzeback-core/README.md).
 Restart core after catalog or raster changes, because GDAL keeps its datasets open.
 
+Set `BRONZEBACK_FRAMERATE` to change the core input frame rate; it defaults
+to `5/1`. For example, to run at one frame per second and recreate only core:
+
+```sh
+BRONZEBACK_FRAMERATE=1/1 docker compose -f compose/docker-compose.yaml up -d --no-deps core
+```
+
+Set it in Compose's `.env` file to retain it for subsequent Compose commands.
+
 Core uses host networking so its two GStreamer sources can receive MAVLink UDP
 telemetry directly. Forward attitude messages to port 14550 and
 `GLOBAL_POSITION_INT` messages to port 14551. Matcher position estimates are
@@ -151,8 +160,10 @@ fine-window argmax difference, and confidence is checked separately with
 `rtol=0.002, atol=0.0001`. Failed conversion or validation exits nonzero and
 does not replace a previously working model.
 
-The default model accepts two grayscale FP32 tensors, `image0` and `image1`,
-both shaped `[1, 1, 480, 640]`, with pixel values in `[0, 1]`. It returns:
+The Compose-prepared model defaults to 384 by 288 pixels and accepts two
+grayscale FP32 tensors, `image0` and `image1`, both shaped `[1, 1, 288, 384]`,
+with pixel values in `[0, 1]`. The core's matcher resizes its input frames to
+the model size. It returns:
 
 | Output | Shape | Meaning |
 |--------|-------|---------|
@@ -163,7 +174,25 @@ both shaped `[1, 1, 480, 640]`, with pixel values in `[0, 1]`. It returns:
 `N` is dynamic, including zero. Batch size is one; input spatial dimensions
 are fixed per exported model. Resize or pad images before inference and map
 returned keypoints back to the original images before geospatial lookup/PnP.
-To export another resolution, specify dimensions divisible by 32:
+To change the Compose-prepared model resolution, set
+`MATCHANYTHING_MODEL_WIDTH` and `MATCHANYTHING_MODEL_HEIGHT` in Compose's
+`.env` file or the shell. Both must be multiples of 32 between 64 and 2048.
+For example, to restore the previous 640 by 480 model and recreate core and
+its dependencies:
+
+```sh
+MATCHANYTHING_MODEL_WIDTH=640 MATCHANYTHING_MODEL_HEIGHT=480 \
+  docker compose -f compose/docker-compose.yaml up -d --force-recreate core
+```
+
+Changing either dimension or the checkpoint causes model preparation to
+re-export and validate the model. Recreate core to load the new model; a
+running core does not reload it automatically. Keep the settings in `.env`
+for subsequent Compose commands. Smaller models may reduce resource use but
+can also reduce match quality; verify positioning with your imagery.
+
+The optional manual exporter still defaults to 640 by 480. To export another
+resolution, specify dimensions divisible by 32:
 
 ```sh
 docker compose -f compose/docker-compose.yaml run --rm \
