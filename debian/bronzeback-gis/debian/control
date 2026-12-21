@@ -11,6 +11,7 @@ Architecture: all
 Depends: adduser,
          gdal-bin (>= 3.9),
          inotify-tools,
+         python3-gdal (>= 3.9),
          ${misc:Depends}
 Description: managed COGs and local GDAL GTI catalogs
  Converts local orthoimagery to managed WGS84 Cloud Optimized GeoTIFFs

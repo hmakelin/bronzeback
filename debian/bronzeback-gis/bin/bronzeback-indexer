@@ -6,7 +6,8 @@ INCOMING_DIR=${BRONZEBACK_INCOMING_DIR:-/var/lib/bronzeback/incoming}
 MANAGED_DIR=${BRONZEBACK_MANAGED_DIR:-/var/lib/bronzeback/managed}
 INDEX_DIR=${BRONZEBACK_INDEX_DIR:-/var/lib/bronzeback/index}
 ORTHO_INDEX=${BRONZEBACK_ORTHO_INDEX:-$INDEX_DIR/orthoimagery.gti.gpkg}
-COMPRESSION=${BRONZEBACK_COMPRESSION:-DEFLATE}
+COMPRESSION=${BRONZEBACK_COMPRESSION:-JPEG}
+JPEG_QUALITY=${BRONZEBACK_JPEG_QUALITY:-70}
 BLOCK_SIZE=${BRONZEBACK_BLOCK_SIZE:-512}
 ORTHO_RESAMPLING=${BRONZEBACK_ORTHO_RESAMPLING:-cubic}
 DEBOUNCE=${BRONZEBACK_INDEX_DEBOUNCE:-5}
@@ -15,6 +16,7 @@ read -r -a WARP_ARGS <<< "${BRONZEBACK_GDALWARP_ARGS:-}"
 read -r -a INDEX_ARGS <<< "${BRONZEBACK_GDALTINDEX_ARGS:--write_absolute_path -tileindex location -t_srs EPSG:4326 -src_srs_name src_srs}"
 GDALINFO=${BRONZEBACK_GDALINFO:-gdalinfo}
 GDALWARP=${BRONZEBACK_GDALWARP:-gdalwarp}
+GDALTRANSLATE=${BRONZEBACK_GDALTRANSLATE:-gdal_translate}
 GDALTINDEX=${BRONZEBACK_GDALTINDEX:-gdaltindex}
 OGRINFO=${BRONZEBACK_OGRINFO:-ogrinfo}
 INOTIFYWAIT=${BRONZEBACK_INOTIFYWAIT:-inotifywait}
@@ -23,7 +25,7 @@ log() { printf '%s\n' "$*"; }
 error() { log "error: $*" >&2; }
 die() { error "$*"; exit 1; }
 
-for tool in "$GDALINFO" "$GDALWARP" "$GDALTINDEX" "$OGRINFO"; do
+for tool in "$GDALINFO" "$GDALWARP" "$GDALTRANSLATE" "$GDALTINDEX" "$OGRINFO"; do
     command -v "$tool" >/dev/null || die "'$tool' not found"
 done
 if [[ ${1:-} != --once ]]; then
@@ -40,7 +42,7 @@ ORTHO_INDEX=$(realpath -m -- "$ORTHO_INDEX")
 ORTHO_SOURCE=$INCOMING_DIR/orthoimagery
 ORTHO_MANAGED=$MANAGED_DIR/orthoimagery
 COG_CONFIG_FILE=$INDEX_DIR/.cog-config-sha256
-COG_CONFIG=$(printf '%s\0' "$COMPRESSION" "$BLOCK_SIZE" "$ORTHO_RESAMPLING" "${WARP_ARGS[@]}" | sha256sum)
+COG_CONFIG=$(printf '%s\0' grayscale-v1 "$COMPRESSION" "$JPEG_QUALITY" "$BLOCK_SIZE" "$ORTHO_RESAMPLING" "${WARP_ARGS[@]}" | sha256sum)
 COG_CONFIG=${COG_CONFIG%% *}
 
 [[ -d $ORTHO_SOURCE ]] || die "incoming directory must contain an orthoimagery directory"
@@ -53,6 +55,8 @@ COG_CONFIG=${COG_CONFIG%% *}
     || die "index directory must be separate from managed directory"
 [[ $ORTHO_INDEX == "$INDEX_DIR"/* ]] || die "catalog must be inside index directory"
 [[ $BLOCK_SIZE =~ ^[1-9][0-9]*$ ]] || die "block size must be a positive integer"
+[[ $JPEG_QUALITY =~ ^([1-9]|[1-9][0-9]|100)$ ]] || die "JPEG quality must be an integer from 1 to 100"
+[[ ${COMPRESSION^^} != WEBP ]] || die "WEBP compression does not support single-band COGs"
 [[ $DEBOUNCE =~ ^[1-9][0-9]*$ ]] || die "debounce must be a positive integer"
 [[ $MAX_DELAY =~ ^[0-9]+$ ]] || die "max delay must be a non-negative integer"
 
@@ -97,10 +101,18 @@ validate_cog() {
     [[ $info == *'"geoTransform":['* ]] || return 1
     [[ $info == *'"authority":"EPSG","code":4326'* ]] || return 1
     [[ $info == *'"block":['* ]] || return 1
+    info=$("$GDALINFO" "$cog" 2>/dev/null) || return 1
+    grep -q '^Band 1 ' <<<"$info" || return 1
+    ! grep -q '^Band 2 ' <<<"$info" || return 1
 }
 
 convert_source() {
-    local source=$1 target=$2 resampling=$3 target_dir tmp
+    local source=$1 target=$2 resampling=$3 target_dir tmp staging
+    local creation_args=(-co "COMPRESS=$COMPRESSION" -co "BLOCKSIZE=$BLOCK_SIZE"
+        -co BIGTIFF=IF_SAFER -co OVERVIEWS=AUTO)
+    if [[ ${COMPRESSION^^} == JPEG ]]; then
+        creation_args+=(-co "QUALITY=$JPEG_QUALITY" -co "OVERVIEW_QUALITY=$JPEG_QUALITY")
+    fi
     if ! inspect_source "$source"; then
         case ${source,,} in
             *.jp2|*.tif|*.tiff|*.vrt) return 1 ;;
@@ -110,20 +122,22 @@ convert_source() {
     target_dir=${target%/*}
     mkdir -p -- "$target_dir" || return 1
     tmp=$(mktemp -p "$target_dir" .bronzeback-cog.XXXXXX.tif) || return 1
-    if "$GDALWARP" -q -overwrite -of COG -t_srs EPSG:4326 \
-            -r "$resampling" \
-            -co "COMPRESS=$COMPRESSION" \
-            -co "BLOCKSIZE=$BLOCK_SIZE" \
-            -co BIGTIFF=IF_SAFER \
-            -co OVERVIEWS=AUTO \
-            "${WARP_ARGS[@]}" \
-            "$source" "$tmp" &&
+    staging=$(mktemp -d -p "$target_dir" .bronzeback-vrt.XXXXXX) || { rm -f -- "$tmp"; return 1; }
+    if /usr/bin/python3 "$(dirname -- "${BASH_SOURCE[0]}")/bronzeback-grayscale-vrt" \
+            "$source" "$staging/source.vrt" "$staging/grayscale.vrt" &&
+            "$GDALWARP" -q -overwrite -of VRT -t_srs EPSG:4326 \
+            -r "$resampling" -dstalpha "${WARP_ARGS[@]}" \
+            "$staging/grayscale.vrt" "$staging/warped.vrt" &&
+            "$GDALTRANSLATE" -q -of COG -b 1 -mask 2 \
+            "${creation_args[@]}" "$staging/warped.vrt" "$tmp" &&
             validate_cog "$tmp" &&
             chmod 0640 -- "$tmp" &&
             mv -f -- "$tmp" "$target"; then
+        rm -rf -- "$staging"
         log "converted $source -> $target"
         return 0
     fi
+    rm -rf -- "$staging"
     rm -f -- "$tmp"
     error "FAILED to convert or validate $source; keeping any previous COG"
     return 1
@@ -235,7 +249,7 @@ exec {events}< <(exec "$INOTIFYWAIT" -m -r -q \
     --format '%e|%w%f' -- "$INCOMING_DIR")
 log "watching $INCOMING_DIR; managed COGs in $MANAGED_DIR; catalogs in $INDEX_DIR"
 startup_force=0
-if [[ -f $COG_CONFIG_FILE && $(<"$COG_CONFIG_FILE") != "$COG_CONFIG" ]]; then
+if [[ ! -f $COG_CONFIG_FILE || $(<"$COG_CONFIG_FILE") != "$COG_CONFIG" ]]; then
     log 'COG settings changed; rebuilding managed imagery'
     startup_force=1
 fi

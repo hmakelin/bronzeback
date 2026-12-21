@@ -85,6 +85,9 @@ services:
       dockerfile: compose/gis/Dockerfile
     image: bronzeback-gis:debian13
     init: true
+    environment:
+      BRONZEBACK_COMPRESSION: "${BRONZEBACK_COMPRESSION:-JPEG}"
+      BRONZEBACK_JPEG_QUALITY: "${BRONZEBACK_JPEG_QUALITY:-70}"
     volumes:
       - bronzeback-data:/var/lib/bronzeback
     depends_on:

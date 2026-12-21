@@ -112,6 +112,15 @@ take a long time; subsequent starts reuse current COGs. Follow progress with:
 docker compose -f compose/docker-compose.yaml logs -f gis
 ```
 
+The managed COGs contain one grayscale band and default to JPEG quality 70.
+Set `BRONZEBACK_JPEG_QUALITY` to an integer from 1 to 100 in Compose's `.env`
+file to adjust the size/quality tradeoff, then recreate GIS. You can also set
+`BRONZEBACK_COMPRESSION` to another GDAL COG compression method, such as
+`DEFLATE`; the quality setting applies only to JPEG. WEBP does not support
+single-band COGs. Changing these
+settings rebuilds the managed COGs on the next GIS startup. JPEG is lossy and
+requires byte-valued imagery.
+
 Start the GIS dependency chain with:
 
 ```sh

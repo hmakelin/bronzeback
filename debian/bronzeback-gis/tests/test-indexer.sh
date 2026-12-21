@@ -49,6 +49,10 @@ assert_cog() {
     grep -q 'COMPRESSION=' <<<"$info"
     grep -q 'Block=' <<<"$info"
     grep -q 'Overviews:' <<<"$info"
+    grep -q '^Band 1 .*ColorInterp=Gray' <<<"$info"
+    if grep -q '^Band 2 ' <<<"$info"; then
+        return 1
+    fi
     gdalsrsinfo -o epsg "$1" | grep -q 'EPSG:4326'
 }
 
@@ -62,6 +66,7 @@ run_once
 ortho_cog="$root/managed/orthoimagery/area with spaces/Image.TIF.tif"
 grep -Fq "processing $ortho_source" "$root/stdout"
 assert_cog "$ortho_cog"
+gdalinfo "$ortho_cog" | grep -q 'JPEG_QUALITY=70'
 [[ $(stat -c '%a' "$ortho_cog") == 640 ]]
 grep -q 'ignoring unsupported or non-raster input' "$root/stderr"
 [[ ! -e $root/managed/orthoimagery/.hidden.TIF.tif ]]
@@ -69,6 +74,13 @@ grep -q 'ignoring unsupported or non-raster input' "$root/stderr"
 assert_count "$ortho_index" 1
 [[ -f $BRONZEBACK_READY_FILE ]]
 inode=$(stat -c %i "$ortho_cog")
+if BRONZEBACK_INOTIFYWAIT=/bin/true BRONZEBACK_GDALWARP=/bin/false \
+    bash "$indexer" >"$root/startup-stdout" 2>"$root/startup-stderr"; then
+    printf 'Stopped watcher unexpectedly succeeded\n' >&2
+    exit 1
+fi
+[[ $(stat -c %i "$ortho_cog") == "$inode" ]]
+[[ -f $BRONZEBACK_READY_FILE ]]
 rm "$BRONZEBACK_READY_FILE"
 rm "$root/index/.cog-config-sha256"
 if BRONZEBACK_INOTIFYWAIT=/bin/true BRONZEBACK_GDALWARP=/bin/false \
@@ -77,10 +89,19 @@ if BRONZEBACK_INOTIFYWAIT=/bin/true BRONZEBACK_GDALWARP=/bin/false \
     exit 1
 fi
 [[ $(stat -c %i "$ortho_cog") == "$inode" ]]
-[[ -f $BRONZEBACK_READY_FILE ]]
-[[ -s $root/index/.cog-config-sha256 ]]
+[[ ! -e $BRONZEBACK_READY_FILE ]]
+[[ ! -e $root/index/.cog-config-sha256 ]]
 grep -q 'watching' "$root/startup-stdout"
 grep -q 'inotifywait stopped unexpectedly' "$root/startup-stderr"
+if BRONZEBACK_INOTIFYWAIT=/bin/true \
+    bash "$indexer" >"$root/startup-stdout" 2>"$root/startup-stderr"; then
+    printf 'Stopped watcher unexpectedly succeeded\n' >&2
+    exit 1
+fi
+[[ -f $BRONZEBACK_READY_FILE ]]
+[[ -s $root/index/.cog-config-sha256 ]]
+[[ $(stat -c %i "$ortho_cog") != "$inode" ]]
+inode=$(stat -c %i "$ortho_cog")
 if BRONZEBACK_INOTIFYWAIT=/bin/true BRONZEBACK_COMPRESSION=LZW \
     bash "$indexer" >"$root/startup-stdout" 2>"$root/startup-stderr"; then
     printf 'Stopped watcher unexpectedly succeeded\n' >&2

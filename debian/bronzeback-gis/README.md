@@ -36,11 +36,22 @@ sudo systemctl restart bronzeback-indexer
 journalctl -fu bronzeback-indexer
 ```
 
+Imagery is converted to a single grayscale band using
+`0.299 * red + 0.587 * green + 0.114 * blue`; existing grayscale values are
+preserved. Transparency and nodata are retained as a binary validity mask. The default COG compression is
+lossy JPEG at quality 70. Set `BRONZEBACK_JPEG_QUALITY` to an integer from 1
+to 100 to adjust the size/quality tradeoff. This setting also applies to JPEG
+overviews. Set `BRONZEBACK_COMPRESSION=DEFLATE` for
+lossless compression. JPEG requires byte-valued input; select an appropriate
+lossless compression for other data types. WEBP does not support single-band
+COGs. Unsupported band layouts fail conversion rather than silently discarding
+bands. The original source rasters remain in the incoming directory.
+
 At startup the service reconciles the complete source and generated trees,
 reusing valid COGs that are newer than their sources. Missing, invalid, or
 outdated COGs are converted again. Changes to COG conversion settings trigger
-reconversion on restart. On the first startup after upgrading to this behavior,
-existing COGs are reused and the current settings are recorded for later checks.
+reconversion on restart. Existing COGs are also rebuilt if there is no recorded
+conversion configuration, including on the first startup after upgrading.
 Thereafter it handles recursive create, completed-write, move, replacement,
 and deletion events. Hidden files, common temporary/GDAL sidecars, directories,
 unsupported datasets, and non-raster datasets are ignored. A source must have
@@ -81,4 +92,5 @@ No map or tile endpoint is involved in these reads.
 cd debian/bronzeback-gis
 dpkg-buildpackage -us -uc -b
 tests/test-indexer.sh
+tests/test-grayscale.sh
 ```

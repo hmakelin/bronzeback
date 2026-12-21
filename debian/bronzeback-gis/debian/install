@@ -1,2 +1,3 @@
 bin/bronzeback-indexer usr/lib/bronzeback/
+bin/bronzeback-grayscale-vrt usr/lib/bronzeback/
 default/bronzeback etc/default/
