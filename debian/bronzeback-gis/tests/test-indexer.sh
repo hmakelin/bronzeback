@@ -53,7 +53,7 @@ assert_cog() {
     if grep -q '^Band 2 ' <<<"$info"; then
         return 1
     fi
-    gdalsrsinfo -o epsg "$1" | grep -q 'EPSG:4326'
+    gdalsrsinfo -o epsg "$1" | grep -q 'EPSG:3857'
 }
 
 gdal_create -q -of GTiff -outsize 1024 1024 -bands 3 \
@@ -67,6 +67,20 @@ ortho_cog="$root/managed/orthoimagery/area with spaces/Image.TIF.tif"
 grep -Fq "processing $ortho_source" "$root/stdout"
 assert_cog "$ortho_cog"
 gdalinfo "$ortho_cog" | grep -q 'JPEG_QUALITY=70'
+/usr/bin/python3 - "$ortho_source" "$ortho_cog" <<'PY'
+import sys
+from osgeo import gdal
+
+gdal.UseExceptions()
+source, cog = (gdal.Open(path) for path in sys.argv[1:])
+assert (source.RasterXSize, source.RasterYSize) == (cog.RasterXSize, cog.RasterYSize)
+assert source.GetGeoTransform() == cog.GetGeoTransform()
+assert source.GetSpatialRef().IsSame(cog.GetSpatialRef())
+band = cog.GetRasterBand(1)
+for x, y in ((0, 0), (1023, 0), (0, 1023), (1023, 1023)):
+    assert band.ReadAsArray(x, y, 1, 1)[0, 0] == 42
+    assert band.GetMaskBand().ReadAsArray(x, y, 1, 1)[0, 0] == 255
+PY
 [[ $(stat -c '%a' "$ortho_cog") == 640 ]]
 grep -q 'ignoring unsupported or non-raster input' "$root/stderr"
 [[ ! -e $root/managed/orthoimagery/.hidden.TIF.tif ]]
@@ -74,16 +88,26 @@ grep -q 'ignoring unsupported or non-raster input' "$root/stderr"
 assert_count "$ortho_index" 1
 [[ -f $BRONZEBACK_READY_FILE ]]
 inode=$(stat -c %i "$ortho_cog")
-if BRONZEBACK_INOTIFYWAIT=/bin/true BRONZEBACK_GDALWARP=/bin/false \
+if BRONZEBACK_INOTIFYWAIT=/bin/true BRONZEBACK_GDALTRANSLATE=/bin/false \
     bash "$indexer" >"$root/startup-stdout" 2>"$root/startup-stderr"; then
     printf 'Stopped watcher unexpectedly succeeded\n' >&2
     exit 1
 fi
 [[ $(stat -c %i "$ortho_cog") == "$inode" ]]
 [[ -f $BRONZEBACK_READY_FILE ]]
+old_config=$(printf '%s\0' grayscale-v1 JPEG 70 512 cubic | sha256sum)
+printf '%s\n' "${old_config%% *}" >"$root/index/.cog-config-sha256"
+if BRONZEBACK_INOTIFYWAIT=/bin/true \
+    bash "$indexer" >"$root/startup-stdout" 2>"$root/startup-stderr"; then
+    printf 'Stopped watcher unexpectedly succeeded\n' >&2
+    exit 1
+fi
+grep -q 'COG settings changed' "$root/startup-stdout"
+[[ $(stat -c %i "$ortho_cog") != "$inode" ]]
+inode=$(stat -c %i "$ortho_cog")
 rm "$BRONZEBACK_READY_FILE"
 rm "$root/index/.cog-config-sha256"
-if BRONZEBACK_INOTIFYWAIT=/bin/true BRONZEBACK_GDALWARP=/bin/false \
+if BRONZEBACK_INOTIFYWAIT=/bin/true BRONZEBACK_GDALTRANSLATE=/bin/false \
     bash "$indexer" >"$root/startup-stdout" 2>"$root/startup-stderr"; then
     printf 'Stopped watcher unexpectedly succeeded\n' >&2
     exit 1
@@ -127,6 +151,18 @@ gdal_translate -q -projwin 24.002 60.998 24.01 60.99 \
     -projwin_srs EPSG:4326 -of GTiff "$ortho_index" "$root/ortho-window.tif"
 gdalinfo -stats "$root/ortho-window.tif" | grep -q 'STATISTICS_MEAN=42'
 
+gdal_create -q -of GTiff -outsize 512 512 -bands 1 -burn 84 \
+    -a_srs EPSG:4326 -a_ullr 24.04 61 24.05 60.99 \
+    "$root/webdav/orthoimagery/geographic.tif"
+BRONZEBACK_COMPRESSION=LZW run_once
+assert_count "$ortho_index" 2
+gdal_translate -q -projwin 24.042 60.998 24.048 60.992 \
+    -projwin_srs EPSG:4326 -of GTiff "$ortho_index" "$root/geographic-window.tif"
+gdalinfo -stats "$root/geographic-window.tif" | grep -q 'STATISTICS_MEAN=84'
+rm "$root/webdav/orthoimagery/geographic.tif"
+BRONZEBACK_COMPRESSION=LZW run_once
+assert_count "$ortho_index" 1
+
 gdal_create -q -of GTiff -outsize 1024 1024 -bands 3 \
     -burn 43 -a_srs EPSG:3857 \
     -a_ullr 2671667 8625823 2675229 8622261 "$ortho_source"
@@ -155,12 +191,12 @@ cat >"$root/bin/fail-gdaltindex" <<'EOF'
 exit 1
 EOF
 chmod +x "$root/bin/fail-gdaltindex"
-cat >"$root/bin/fail-gdalwarp" <<'EOF'
+cat >"$root/bin/fail-gdaltranslate" <<'EOF'
 #!/bin/sh
 exit 1
 EOF
-chmod +x "$root/bin/fail-gdalwarp"
-BRONZEBACK_GDALWARP=$root/bin/fail-gdalwarp run_once
+chmod +x "$root/bin/fail-gdaltranslate"
+BRONZEBACK_GDALTRANSLATE=$root/bin/fail-gdaltranslate run_once
 [[ ! -e $BRONZEBACK_READY_FILE ]]
 grep -q 'FAILED to convert or validate' "$root/stderr"
 cp "$ortho_index" "$root/valid-ortho-index"

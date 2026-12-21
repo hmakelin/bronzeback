@@ -13,9 +13,6 @@
 # JPEG quality, from 1 (smallest) to 100 (highest).
 #BRONZEBACK_JPEG_QUALITY=70
 #BRONZEBACK_BLOCK_SIZE=512
-#BRONZEBACK_ORTHO_RESAMPLING=cubic
-#BRONZEBACK_GDALWARP_ARGS=
-
 # GTI options preserve absolute locations, WGS84 footprints, and source SRS.
 #BRONZEBACK_GDALTINDEX_ARGS="-write_absolute_path -tileindex location -t_srs EPSG:4326 -src_srs_name src_srs"
 

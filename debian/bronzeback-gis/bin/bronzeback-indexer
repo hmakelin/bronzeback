@@ -9,13 +9,10 @@ ORTHO_INDEX=${BRONZEBACK_ORTHO_INDEX:-$INDEX_DIR/orthoimagery.gti.gpkg}
 COMPRESSION=${BRONZEBACK_COMPRESSION:-JPEG}
 JPEG_QUALITY=${BRONZEBACK_JPEG_QUALITY:-70}
 BLOCK_SIZE=${BRONZEBACK_BLOCK_SIZE:-512}
-ORTHO_RESAMPLING=${BRONZEBACK_ORTHO_RESAMPLING:-cubic}
 DEBOUNCE=${BRONZEBACK_INDEX_DEBOUNCE:-5}
 MAX_DELAY=${BRONZEBACK_INDEX_MAX_DELAY:-60}
-read -r -a WARP_ARGS <<< "${BRONZEBACK_GDALWARP_ARGS:-}"
 read -r -a INDEX_ARGS <<< "${BRONZEBACK_GDALTINDEX_ARGS:--write_absolute_path -tileindex location -t_srs EPSG:4326 -src_srs_name src_srs}"
 GDALINFO=${BRONZEBACK_GDALINFO:-gdalinfo}
-GDALWARP=${BRONZEBACK_GDALWARP:-gdalwarp}
 GDALTRANSLATE=${BRONZEBACK_GDALTRANSLATE:-gdal_translate}
 GDALTINDEX=${BRONZEBACK_GDALTINDEX:-gdaltindex}
 OGRINFO=${BRONZEBACK_OGRINFO:-ogrinfo}
@@ -25,7 +22,7 @@ log() { printf '%s\n' "$*"; }
 error() { log "error: $*" >&2; }
 die() { error "$*"; exit 1; }
 
-for tool in "$GDALINFO" "$GDALWARP" "$GDALTRANSLATE" "$GDALTINDEX" "$OGRINFO"; do
+for tool in "$GDALINFO" "$GDALTRANSLATE" "$GDALTINDEX" "$OGRINFO"; do
     command -v "$tool" >/dev/null || die "'$tool' not found"
 done
 if [[ ${1:-} != --once ]]; then
@@ -42,7 +39,7 @@ ORTHO_INDEX=$(realpath -m -- "$ORTHO_INDEX")
 ORTHO_SOURCE=$INCOMING_DIR/orthoimagery
 ORTHO_MANAGED=$MANAGED_DIR/orthoimagery
 COG_CONFIG_FILE=$INDEX_DIR/.cog-config-sha256
-COG_CONFIG=$(printf '%s\0' grayscale-v1 "$COMPRESSION" "$JPEG_QUALITY" "$BLOCK_SIZE" "$ORTHO_RESAMPLING" "${WARP_ARGS[@]}" | sha256sum)
+COG_CONFIG=$(printf '%s\0' grayscale-native-crs-v1 "$COMPRESSION" "$JPEG_QUALITY" "$BLOCK_SIZE" | sha256sum)
 COG_CONFIG=${COG_CONFIG%% *}
 
 [[ -d $ORTHO_SOURCE ]] || die "incoming directory must contain an orthoimagery directory"
@@ -57,6 +54,9 @@ COG_CONFIG=${COG_CONFIG%% *}
 [[ $BLOCK_SIZE =~ ^[1-9][0-9]*$ ]] || die "block size must be a positive integer"
 [[ $JPEG_QUALITY =~ ^([1-9]|[1-9][0-9]|100)$ ]] || die "JPEG quality must be an integer from 1 to 100"
 [[ ${COMPRESSION^^} != WEBP ]] || die "WEBP compression does not support single-band COGs"
+if [[ -n ${BRONZEBACK_ORTHO_RESAMPLING:-} || -n ${BRONZEBACK_GDALWARP_ARGS:-} ]]; then
+    error "BRONZEBACK_ORTHO_RESAMPLING and BRONZEBACK_GDALWARP_ARGS are ignored; COGs retain their source grid"
+fi
 [[ $DEBOUNCE =~ ^[1-9][0-9]*$ ]] || die "debounce must be a positive integer"
 [[ $MAX_DELAY =~ ^[0-9]+$ ]] || die "max delay must be a non-negative integer"
 
@@ -99,7 +99,7 @@ validate_cog() {
     [[ $info == *'"driverShortName":"GTiff"'* ]] || return 1
     [[ $info == *'"LAYOUT":"COG"'* ]] || return 1
     [[ $info == *'"geoTransform":['* ]] || return 1
-    [[ $info == *'"authority":"EPSG","code":4326'* ]] || return 1
+    [[ $info == *'"coordinateSystem":{'* && $info == *'"wkt":'* ]] || return 1
     [[ $info == *'"block":['* ]] || return 1
     info=$("$GDALINFO" "$cog" 2>/dev/null) || return 1
     grep -q '^Band 1 ' <<<"$info" || return 1
@@ -107,7 +107,7 @@ validate_cog() {
 }
 
 convert_source() {
-    local source=$1 target=$2 resampling=$3 target_dir tmp staging
+    local source=$1 target=$2 target_dir tmp staging
     local creation_args=(-co "COMPRESS=$COMPRESSION" -co "BLOCKSIZE=$BLOCK_SIZE"
         -co BIGTIFF=IF_SAFER -co OVERVIEWS=AUTO)
     if [[ ${COMPRESSION^^} == JPEG ]]; then
@@ -125,11 +125,8 @@ convert_source() {
     staging=$(mktemp -d -p "$target_dir" .bronzeback-vrt.XXXXXX) || { rm -f -- "$tmp"; return 1; }
     if /usr/bin/python3 "$(dirname -- "${BASH_SOURCE[0]}")/bronzeback-grayscale-vrt" \
             "$source" "$staging/source.vrt" "$staging/grayscale.vrt" &&
-            "$GDALWARP" -q -overwrite -of VRT -t_srs EPSG:4326 \
-            -r "$resampling" -dstalpha "${WARP_ARGS[@]}" \
-            "$staging/grayscale.vrt" "$staging/warped.vrt" &&
-            "$GDALTRANSLATE" -q -of COG -b 1 -mask 2 \
-            "${creation_args[@]}" "$staging/warped.vrt" "$tmp" &&
+            "$GDALTRANSLATE" -q -of COG -b 1 -mask mask,1 \
+            "${creation_args[@]}" "$staging/grayscale.vrt" "$tmp" &&
             validate_cog "$tmp" &&
             chmod 0640 -- "$tmp" &&
             mv -f -- "$tmp" "$target"; then
@@ -144,7 +141,7 @@ convert_source() {
 }
 
 reconcile_class() {
-    local label=$1 source_root=$2 managed_root=$3 resampling=$4 force=$5
+    local label=$1 source_root=$2 managed_root=$3 force=$4
     local source relative target managed relative_managed status=0
     declare -A expected=()
 
@@ -155,7 +152,7 @@ reconcile_class() {
         expected["$target"]=1
         if (( force )) || [[ ! -e $target || $source -nt $target ]] || ! validate_cog "$target"; then
             log "processing $source"
-            if convert_source "$source" "$target" "$resampling"; then
+            if convert_source "$source" "$target"; then
                 :
             else
                 [[ $? == 2 ]] || status=1
@@ -220,8 +217,7 @@ reconcile() {
         rm -f -- "$BRONZEBACK_READY_FILE"
     fi
     log 'Preparing orthoimagery COGs and catalog'
-    reconcile_class orthoimagery "$ORTHO_SOURCE" "$ORTHO_MANAGED" \
-        "$ORTHO_RESAMPLING" "$force" || status=1
+    reconcile_class orthoimagery "$ORTHO_SOURCE" "$ORTHO_MANAGED" "$force" || status=1
     rebuild_index orthoimagery "$ORTHO_MANAGED" "$ORTHO_INDEX" || status=1
     if (( status == 0 )) && [[ -s $ORTHO_INDEX ]]; then
         printf '%s\n' "$COG_CONFIG" >"$COG_CONFIG_FILE.tmp"

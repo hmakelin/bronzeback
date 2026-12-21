@@ -1,7 +1,7 @@
 # bronzeback-gis
 
-`bronzeback-gis` converts local georeferenced rasters into managed WGS84 Cloud
-Optimized GeoTIFFs and maintains a GDAL GTI GeoPackage imagery catalog. It requires GDAL 3.9
+`bronzeback-gis` converts local georeferenced rasters into managed Cloud
+Optimized GeoTIFFs in their original CRS and maintains a GDAL GTI GeoPackage imagery catalog. It requires GDAL 3.9
 or newer with COG, GPKG, and GTI support.
 
 The package provides no network services. Catalog and raster reads are performed
@@ -28,8 +28,8 @@ the corresponding managed directory, retaining the original extension:
 ## Configuration and operation
 
 Edit `/etc/default/bronzeback` to change roots, catalog paths, debounce and
-maximum-delay values, compression, block size, resampling, or additional GDAL
-conversion/index options. Restart after changes:
+maximum-delay values, compression, block size, or additional GDAL index options.
+Restart after changes:
 
 ```bash
 sudo systemctl restart bronzeback-indexer
@@ -52,13 +52,16 @@ reusing valid COGs that are newer than their sources. Missing, invalid, or
 outdated COGs are converted again. Changes to COG conversion settings trigger
 reconversion on restart. Existing COGs are also rebuilt if there is no recorded
 conversion configuration, including on the first startup after upgrading.
+Upgrading from reprojected COGs rebuilds them in their source CRS and grid.
+The former `BRONZEBACK_ORTHO_RESAMPLING` and `BRONZEBACK_GDALWARP_ARGS`
+settings no longer apply.
 Thereafter it handles recursive create, completed-write, move, replacement,
 and deletion events. Hidden files, common temporary/GDAL sidecars, directories,
 unsupported datasets, and non-raster datasets are ignored. A source must have
 a valid geotransform and CRS.
 
 Every successful conversion is written to a same-directory temporary file,
-validated as a tiled WGS84 COG, and atomically renamed. A failed conversion
+validated as a tiled georeferenced COG, and atomically renamed. A failed conversion
 leaves an earlier valid COG untouched. Catalogs are likewise staged, validated
 through GDAL's GTI driver, and atomically replaced. An empty managed imagery
 directory removes its catalog.
@@ -74,6 +77,10 @@ but are no longer used.
 
 The catalogs contain absolute `location` values, WGS84 footprints, and a
 `src_srs` field:
+
+The catalog uses WGS84; GDAL reprojects source tiles on demand when their CRS
+differs. This may incur query-time resampling even though the COGs are not
+reprojected during creation.
 
 ```bash
 gdalinfo /var/lib/bronzeback/index/orthoimagery.gti.gpkg

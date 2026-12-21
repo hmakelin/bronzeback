@@ -1,4 +1,5 @@
 #!/bin/bash
+# Set BRONZEBACK_CORE_IMAGE to also test geostream queries against both datasets.
 # Exercise the installed bronzeback-gis package against disposable container data.
 set -euo pipefail
 
@@ -49,6 +50,7 @@ ortho_cog=/var/lib/bronzeback/managed/orthoimagery/image.TIF.tif
 ortho_index=/var/lib/bronzeback/index/orthoimagery.gti.gpkg
 wait_for docker exec "$container" test -s "$ortho_index"
 docker exec "$container" gdalinfo "$ortho_cog" | grep -q 'LAYOUT=COG'
+docker exec "$container" gdalsrsinfo -o epsg "$ortho_cog" | grep -q 'EPSG:3857'
 docker exec "$container" gdalinfo "$ortho_index" | grep -q '^Driver: GTI/'
 docker exec "$container" test ! -e /var/lib/bronzeback/index/elevation.gti.gpkg
 docker exec "$container" test ! -d /var/lib/bronzeback/managed/elevation
@@ -58,6 +60,23 @@ docker exec "$container" gdal_translate -q \
     "$ortho_index" /tmp/ortho-window.tif
 docker exec "$container" gdalinfo -stats /tmp/ortho-window.tif |
     grep -q 'STATISTICS_MEAN=42'
+
+if [[ -n ${BRONZEBACK_CORE_IMAGE:-} ]]; then
+    docker run --rm --entrypoint bash -v "$volume:/var/lib/bronzeback:ro" \
+        "$BRONZEBACK_CORE_IMAGE" -c '
+set -euo pipefail
+for dataset in /var/lib/bronzeback/index/orthoimagery.gti.gpkg \
+    /var/lib/bronzeback/managed/orthoimagery/image.TIF.tif; do
+    gst-launch-1.0 -q geoquerysrc "geometry=POLYGON ((24.003 60.997,24.009 60.997,24.009 60.991,24.003 60.991,24.003 60.997))" \
+        "!" "application/x-wkb,crs=EPSG:4326,framerate=0/1" \
+        "!" georasterquery "dataset=$dataset" \
+        "!" "video/x-raw,format=GRAY8,width=32,height=32,framerate=0/1" \
+        "!" filesink location=/tmp/query.raw
+    [[ $(wc -c </tmp/query.raw) -eq 1024 ]]
+    [[ -z $(od -An -v -tu1 /tmp/query.raw | tr -s " " "\n" | grep -v -E "^(42|)$") ]]
+done
+'
+fi
 
 docker exec "$container" bash -c '
 for cmdline in /proc/[0-9]*/cmdline; do
