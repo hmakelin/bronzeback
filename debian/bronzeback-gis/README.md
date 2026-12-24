@@ -47,12 +47,27 @@ lossless compression for other data types. WEBP does not support single-band
 COGs. Unsupported band layouts fail conversion rather than silently discarding
 bands. The original source rasters remain in the incoming directory.
 
+Set `BRONZEBACK_DOWNSCALE_FACTOR` to an integer from 1 to 1024 to reduce
+resolution before generating the COG. The default, `1`, keeps the native grid;
+`2` produces approximately half the width and height, so a 0.5 m/pixel source
+becomes approximately 1 m/pixel. Dimensions are rounded up independently,
+and the geotransform is adjusted to preserve the exact source footprint and
+CRS, including for rotated rasters. Grayscale pixels use average resampling
+from the full-resolution source. A downscaled pixel is valid only when all
+contributing source mask pixels are fully valid; partially valid pixels are
+masked. This can reduce coverage near nodata or transparency boundaries.
+Quality and localization effects have not been validated. Changing the factor
+causes existing managed COGs to be rebuilt on the next service startup; the
+original source files are not changed. Temporary disk space is needed during
+conversion.
+
 At startup the service reconciles the complete source and generated trees,
 reusing valid COGs that are newer than their sources. Missing, invalid, or
 outdated COGs are converted again. Changes to COG conversion settings trigger
 reconversion on restart. Existing COGs are also rebuilt if there is no recorded
 conversion configuration, including on the first startup after upgrading.
-Upgrading from reprojected COGs rebuilds them in their source CRS and grid.
+Upgrading from reprojected COGs rebuilds them in their source CRS and, by
+default, their source grid.
 The former `BRONZEBACK_ORTHO_RESAMPLING` and `BRONZEBACK_GDALWARP_ARGS`
 settings no longer apply.
 Thereafter it handles recursive create, completed-write, move, replacement,
@@ -79,8 +94,8 @@ The catalogs contain absolute `location` values, WGS84 footprints, and a
 `src_srs` field:
 
 The catalog uses WGS84; GDAL reprojects source tiles on demand when their CRS
-differs. This may incur query-time resampling even though the COGs are not
-reprojected during creation.
+differs. This may incur query-time resampling even though the COGs retain their
+source CRS during creation.
 
 ```bash
 gdalinfo /var/lib/bronzeback/index/orthoimagery.gti.gpkg

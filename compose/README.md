@@ -119,8 +119,14 @@ file to adjust the size/quality tradeoff, then recreate GIS. You can also set
 `DEFLATE`; the quality setting applies only to JPEG. WEBP does not support
 single-band COGs. Changing these
 settings rebuilds the managed COGs on the next GIS startup. JPEG is lossy and
-requires byte-valued imagery. COGs retain the source CRS and pixel grid; GDAL
-may reproject tiles on demand when querying the WGS84 catalog.
+requires byte-valued imagery. Set `BRONZEBACK_DOWNSCALE_FACTOR` in Compose's
+`.env` to an integer from 1 to 1024 (default 1) to reduce image dimensions
+before compression; for example, 2 approximately halves each dimension.
+Downscaling uses average resampling and conservatively masks any output pixel
+with an invalid contributing source pixel. Changing the factor also rebuilds
+COGs on the next GIS startup. COGs retain the source CRS and footprint; GDAL may
+reproject tiles on demand when querying the WGS84 catalog. Matching accuracy at
+reduced resolution has not been validated.
 
 Start the GIS dependency chain with:
 

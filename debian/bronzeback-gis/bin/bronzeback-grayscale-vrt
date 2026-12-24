@@ -2,13 +2,75 @@
 """Create a virtual grayscale raster without materializing the source pixels."""
 
 import copy
+import os
 import sys
 import xml.etree.ElementTree as ET
 
+import numpy as np
 from osgeo import gdal
 
 
-def main(source, source_vrt, grayscale_vrt):
+def downscale(grayscale_vrt, output_vrt, mask_path, factor):
+    source = gdal.Open(grayscale_vrt)
+    width, height = source.RasterXSize, source.RasterYSize
+    out_width = max(1, (width + factor - 1) // factor)
+    out_height = max(1, (height + factor - 1) // factor)
+    resized = gdal.Translate(
+        output_vrt, source, format="VRT", width=out_width, height=out_height,
+        resampleAlg="average", overviewLevel="NONE",
+    )
+    if resized is None:
+        raise RuntimeError("cannot create downscaled raster")
+    resized = None
+
+    mask = gdal.GetDriverByName("GTiff").Create(
+        mask_path, out_width, out_height, 1, gdal.GDT_Byte,
+        options=["TILED=YES", "COMPRESS=DEFLATE"],
+    )
+    if mask is None:
+        raise RuntimeError("cannot create downscaled mask")
+    source_mask = source.GetRasterBand(1).GetMaskBand()
+    target_mask = mask.GetRasterBand(1)
+    chunk = max(1, 1024 // factor)
+    for y in range(0, out_height, chunk):
+        y_end = min(y + chunk, out_height)
+        ys = np.arange(y, y_end, dtype=np.int64)
+        top = (ys * height) // out_height
+        bottom = ((ys + 1) * height + out_height - 1) // out_height
+        for x in range(0, out_width, chunk):
+            x_end = min(x + chunk, out_width)
+            xs = np.arange(x, x_end, dtype=np.int64)
+            left = (xs * width) // out_width
+            right = ((xs + 1) * width + out_width - 1) // out_width
+            pixels = source_mask.ReadAsArray(
+                int(left[0]), int(top[0]), int(right[-1] - left[0]), int(bottom[-1] - top[0])
+            )
+            invalid = (pixels != 255).astype(np.int32)
+            integral = np.pad(invalid.cumsum(axis=0).cumsum(axis=1), ((1, 0), (1, 0)))
+            t, b = top - top[0], bottom - top[0]
+            l, r = left - left[0], right - left[0]
+            counts = (integral[b[:, None], r] - integral[t[:, None], r] -
+                      integral[b[:, None], l] + integral[t[:, None], l])
+            target_mask.WriteArray(np.where(counts == 0, 255, 0).astype(np.uint8), x, y)
+    mask.FlushCache()
+    target_mask = None
+    mask = None
+    source = None
+
+    tree = ET.parse(output_vrt)
+    root = tree.getroot()
+    existing_mask = root.find("MaskBand")
+    if existing_mask is not None:
+        root.remove(existing_mask)
+    mask_element = ET.SubElement(root, "MaskBand")
+    mask_band = ET.SubElement(mask_element, "VRTRasterBand", dataType="Byte")
+    component = ET.SubElement(mask_band, "SimpleSource")
+    ET.SubElement(component, "SourceFilename", relativeToVRT="0").text = os.path.abspath(mask_path)
+    ET.SubElement(component, "SourceBand").text = "1"
+    tree.write(output_vrt, encoding="utf-8", xml_declaration=True)
+
+
+def main(source, source_vrt, grayscale_vrt, factor):
     gdal.UseExceptions()
     dataset = gdal.Open(source)
     if dataset is None:
@@ -94,12 +156,21 @@ def main(source, source_vrt, grayscale_vrt):
         alpha_band.set("band", "2")
         root.append(alpha_band)
     tree.write(grayscale_vrt, encoding="utf-8", xml_declaration=True)
+    output_vrt = os.path.join(os.path.dirname(grayscale_vrt), "output.vrt")
+    if factor == 1:
+        os.replace(grayscale_vrt, output_vrt)
+    else:
+        downscale(grayscale_vrt, output_vrt,
+                  os.path.join(os.path.dirname(grayscale_vrt), "mask.tif"), factor)
 
 
 if __name__ == "__main__":
-    if len(sys.argv) != 4:
-        sys.exit(f"usage: {sys.argv[0]} source source.vrt grayscale.vrt")
+    if len(sys.argv) != 5:
+        sys.exit(f"usage: {sys.argv[0]} source source.vrt grayscale.vrt factor")
     try:
-        main(*sys.argv[1:])
+        factor = int(sys.argv[4])
+        if not 1 <= factor <= 1024:
+            raise ValueError("downscale factor must be in [1, 1024]")
+        main(*sys.argv[1:4], factor)
     except (OSError, ValueError, RuntimeError) as exc:
         sys.exit(f"error: cannot create grayscale VRT: {exc}")

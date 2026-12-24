@@ -9,6 +9,7 @@ ORTHO_INDEX=${BRONZEBACK_ORTHO_INDEX:-$INDEX_DIR/orthoimagery.gti.gpkg}
 COMPRESSION=${BRONZEBACK_COMPRESSION:-JPEG}
 JPEG_QUALITY=${BRONZEBACK_JPEG_QUALITY:-70}
 BLOCK_SIZE=${BRONZEBACK_BLOCK_SIZE:-512}
+DOWNSCALE=${BRONZEBACK_DOWNSCALE_FACTOR:-1}
 DEBOUNCE=${BRONZEBACK_INDEX_DEBOUNCE:-5}
 MAX_DELAY=${BRONZEBACK_INDEX_MAX_DELAY:-60}
 read -r -a INDEX_ARGS <<< "${BRONZEBACK_GDALTINDEX_ARGS:--write_absolute_path -tileindex location -t_srs EPSG:4326 -src_srs_name src_srs}"
@@ -41,6 +42,10 @@ ORTHO_MANAGED=$MANAGED_DIR/orthoimagery
 COG_CONFIG_FILE=$INDEX_DIR/.cog-config-sha256
 COG_CONFIG=$(printf '%s\0' grayscale-native-crs-v1 "$COMPRESSION" "$JPEG_QUALITY" "$BLOCK_SIZE" | sha256sum)
 COG_CONFIG=${COG_CONFIG%% *}
+if [[ $DOWNSCALE != 1 ]]; then
+    COG_CONFIG=$(printf '%s\0' grayscale-downscale-v1 "$COMPRESSION" "$JPEG_QUALITY" "$BLOCK_SIZE" "$DOWNSCALE" | sha256sum)
+    COG_CONFIG=${COG_CONFIG%% *}
+fi
 
 [[ -d $ORTHO_SOURCE ]] || die "incoming directory must contain an orthoimagery directory"
 [[ -d $ORTHO_MANAGED ]] || die "managed directory must contain an orthoimagery directory"
@@ -53,9 +58,11 @@ COG_CONFIG=${COG_CONFIG%% *}
 [[ $ORTHO_INDEX == "$INDEX_DIR"/* ]] || die "catalog must be inside index directory"
 [[ $BLOCK_SIZE =~ ^[1-9][0-9]*$ ]] || die "block size must be a positive integer"
 [[ $JPEG_QUALITY =~ ^([1-9]|[1-9][0-9]|100)$ ]] || die "JPEG quality must be an integer from 1 to 100"
+[[ $DOWNSCALE =~ ^[1-9][0-9]{0,3}$ ]] && (( DOWNSCALE <= 1024 )) \
+    || die "downscale factor must be an integer from 1 to 1024"
 [[ ${COMPRESSION^^} != WEBP ]] || die "WEBP compression does not support single-band COGs"
 if [[ -n ${BRONZEBACK_ORTHO_RESAMPLING:-} || -n ${BRONZEBACK_GDALWARP_ARGS:-} ]]; then
-    error "BRONZEBACK_ORTHO_RESAMPLING and BRONZEBACK_GDALWARP_ARGS are ignored; COGs retain their source grid"
+    error "BRONZEBACK_ORTHO_RESAMPLING and BRONZEBACK_GDALWARP_ARGS are ignored"
 fi
 [[ $DEBOUNCE =~ ^[1-9][0-9]*$ ]] || die "debounce must be a positive integer"
 [[ $MAX_DELAY =~ ^[0-9]+$ ]] || die "max delay must be a non-negative integer"
@@ -124,9 +131,9 @@ convert_source() {
     tmp=$(mktemp -p "$target_dir" .bronzeback-cog.XXXXXX.tif) || return 1
     staging=$(mktemp -d -p "$target_dir" .bronzeback-vrt.XXXXXX) || { rm -f -- "$tmp"; return 1; }
     if /usr/bin/python3 "$(dirname -- "${BASH_SOURCE[0]}")/bronzeback-grayscale-vrt" \
-            "$source" "$staging/source.vrt" "$staging/grayscale.vrt" &&
+            "$source" "$staging/source.vrt" "$staging/grayscale.vrt" "$DOWNSCALE" &&
             "$GDALTRANSLATE" -q -of COG -b 1 -mask mask,1 \
-            "${creation_args[@]}" "$staging/grayscale.vrt" "$tmp" &&
+            "${creation_args[@]}" "$staging/output.vrt" "$tmp" &&
             validate_cog "$tmp" &&
             chmod 0640 -- "$tmp" &&
             mv -f -- "$tmp" "$target"; then
