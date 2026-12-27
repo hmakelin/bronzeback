@@ -59,7 +59,7 @@ docker exec "$container" gdal_translate -q \
     -projwin 24.002 60.998 24.01 60.99 -projwin_srs EPSG:4326 \
     "$ortho_index" /tmp/ortho-window.tif
 docker exec "$container" gdalinfo -stats /tmp/ortho-window.tif |
-    grep -q 'STATISTICS_MEAN=42'
+    grep -q 'STATISTICS_MEAN=34'
 
 if [[ -n ${BRONZEBACK_CORE_IMAGE:-} ]]; then
     docker run --rm --entrypoint bash -v "$volume:/var/lib/bronzeback:ro" \
@@ -73,7 +73,7 @@ for dataset in /var/lib/bronzeback/index/orthoimagery.gti.gpkg \
         "!" "video/x-raw,format=GRAY8,width=32,height=32,framerate=0/1" \
         "!" filesink location=/tmp/query.raw
     [[ $(wc -c </tmp/query.raw) -eq 1024 ]]
-    [[ -z $(od -An -v -tu1 /tmp/query.raw | tr -s " " "\n" | grep -v -E "^(42|)$") ]]
+    [[ -z $(od -An -v -tu1 /tmp/query.raw | tr -s " " "\n" | grep -v -E "^(34|)$") ]]
 done
 '
 fi

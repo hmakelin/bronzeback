@@ -9,6 +9,7 @@ trap 'rm -rf -- "$root"' EXIT
 export BRONZEBACK_INCOMING_DIR=$root/incoming
 export BRONZEBACK_MANAGED_DIR=$root/managed
 export BRONZEBACK_INDEX_DIR=$root/index
+export BRONZEBACK_COLOR_BITS=8
 mkdir -p "$BRONZEBACK_INCOMING_DIR/orthoimagery" \
     "$BRONZEBACK_MANAGED_DIR/orthoimagery" "$BRONZEBACK_INDEX_DIR"
 
@@ -185,5 +186,23 @@ gdalinfo -stats "$uint16" >"$root/uint16-info"
 grep -q 'COMPRESSION=DEFLATE' "$root/uint16-info"
 grep -q 'Type=UInt16, ColorInterp=Gray' "$root/uint16-info"
 grep -q 'STATISTICS_MEAN=1000' "$root/uint16-info"
+
+BRONZEBACK_COMPRESSION=DEFLATE BRONZEBACK_COLOR_BITS=4 bash "$indexer" --once
+/usr/bin/python3 - "$rgba" "$gray" "$nodata" "$palette" "$uint16" <<'PY'
+import sys
+from osgeo import gdal
+
+gdal.UseExceptions()
+rgba, gray, nodata, palette, uint16 = (gdal.Open(path) for path in sys.argv[1:])
+assert int(gray.ReadAsArray(200, 200, 1, 1)[0, 0]) == 34
+assert int(rgba.ReadAsArray(400, 200, 1, 1)[0, 0]) == 102
+assert int(palette.ReadAsArray(200, 200, 1, 1)[0, 0]) == 102
+for image in (rgba, nodata):
+    mask = image.GetRasterBand(1).GetMaskBand()
+    assert mask.ReadAsArray(50, 200, 1, 1)[0, 0] == 0
+    assert mask.ReadAsArray(400, 200, 1, 1)[0, 0] == 255
+assert uint16.GetRasterBand(1).DataType == gdal.GDT_UInt16
+assert int(uint16.ReadAsArray(0, 0, 1, 1)[0, 0]) == 1000
+PY
 
 printf 'PASS: grayscale luminance, masks, JPEG quality and cache invalidation\n'

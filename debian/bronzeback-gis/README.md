@@ -37,8 +37,8 @@ journalctl -fu bronzeback-indexer
 ```
 
 Imagery is converted to a single grayscale band using
-`0.299 * red + 0.587 * green + 0.114 * blue`; existing grayscale values are
-preserved. Transparency and nodata are retained as a binary validity mask. The default COG compression is
+`0.299 * red + 0.587 * green + 0.114 * blue`. Transparency and nodata are
+retained as a binary validity mask. The default COG compression is
 lossy JPEG at quality 70. Set `BRONZEBACK_JPEG_QUALITY` to an integer from 1
 to 100 to adjust the size/quality tradeoff. This setting also applies to JPEG
 overviews. Set `BRONZEBACK_COMPRESSION=DEFLATE` for
@@ -46,6 +46,17 @@ lossless compression. JPEG requires byte-valued input; select an appropriate
 lossless compression for other data types. WEBP does not support single-band
 COGs. Unsupported band layouts fail conversion rather than silently discarding
 bands. The original source rasters remain in the incoming directory.
+
+Set `BRONZEBACK_COLOR_BITS` to an integer from 1 to 8 to quantize byte-valued
+grayscale after downscaling and before compression. The default, `4`, maps
+values to the nearest of 16 evenly spaced levels from 0 to 255; set it to `8`
+to preserve all 256 byte levels. Other bit depths use 2^bits levels, rounded
+to byte values. Non-byte grayscale data is left unchanged. This setting does
+not change the stored COG band type: it remains Byte for byte input. Lossy JPEG
+compression and overview resampling can introduce values between the selected
+levels. Quantization may cause banding and can increase JPEG size; matching
+accuracy has not been validated. Changing the setting rebuilds managed COGs on
+the next service startup, including the first startup after upgrading.
 
 Set `BRONZEBACK_DOWNSCALE_FACTOR` to an integer from 1 to 1024 to reduce
 resolution before generating the COG. The default, `1`, keeps the native grid;
@@ -115,4 +126,5 @@ cd debian/bronzeback-gis
 dpkg-buildpackage -us -uc -b
 tests/test-indexer.sh
 tests/test-grayscale.sh
+tests/test-color-depth.sh
 ```

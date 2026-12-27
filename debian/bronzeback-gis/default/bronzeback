@@ -15,6 +15,8 @@
 #BRONZEBACK_BLOCK_SIZE=512
 # Integer reduction factor: 1 keeps native resolution; 2 halves image dimensions.
 #BRONZEBACK_DOWNSCALE_FACTOR=1
+# Grayscale bits per pixel, 1-8; 8 preserves byte-valued grayscale.
+#BRONZEBACK_COLOR_BITS=4
 # GTI options preserve absolute locations, WGS84 footprints, and source SRS.
 #BRONZEBACK_GDALTINDEX_ARGS="-write_absolute_path -tileindex location -t_srs EPSG:4326 -src_srs_name src_srs"
 

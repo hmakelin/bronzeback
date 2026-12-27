@@ -113,6 +113,13 @@ docker compose -f compose/docker-compose.yaml logs -f gis
 ```
 
 The managed COGs contain one grayscale band and default to JPEG quality 70.
+Byte-valued grayscale is quantized to 4 bits (16 levels) before compression by
+default. Set `BRONZEBACK_COLOR_BITS` in Compose's `.env` to an integer from 1
+to 8; `8` preserves all 256 byte levels. Non-byte data is unchanged. This
+changes pixel values, not the COG band type, and JPEG compression or overview
+resampling may introduce intermediate values. Quantization can cause banding
+and may increase JPEG size; matching accuracy has not been validated. Changing
+this setting rebuilds COGs on the next GIS startup.
 Set `BRONZEBACK_JPEG_QUALITY` to an integer from 1 to 100 in Compose's `.env`
 file to adjust the size/quality tradeoff, then recreate GIS. You can also set
 `BRONZEBACK_COMPRESSION` to another GDAL COG compression method, such as

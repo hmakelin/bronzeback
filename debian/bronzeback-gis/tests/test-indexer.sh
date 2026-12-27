@@ -13,6 +13,7 @@ export BRONZEBACK_INDEX_DIR=$root/index
 export BRONZEBACK_READY_FILE=$root/index/.ready
 export BRONZEBACK_INDEX_DEBOUNCE=1
 export BRONZEBACK_INDEX_MAX_DELAY=2
+export BRONZEBACK_COLOR_BITS=8
 mkdir -p \
     "$root/webdav/orthoimagery/area with spaces" \
     "$root/managed/orthoimagery" \
