@@ -59,7 +59,7 @@ if [[ -n $MASK_PNG_DIR ]]; then
 fi
 CONFIG_VALUES=(grayscale-color-depth-v1 "$COMPRESSION" "$JPEG_QUALITY" "$BLOCK_SIZE" "$DOWNSCALE" "$COLOR_BITS" "$OVERVIEW_FACTOR")
 if [[ -n $MASK_PNG_DIR ]]; then
-    CONFIG_VALUES+=(png-mask-v1 "$MASK_CONFIG")
+    CONFIG_VALUES+=(png-mask-interiors-v2 "$MASK_CONFIG")
 fi
 COG_CONFIG=$(printf '%s\0' "${CONFIG_VALUES[@]}" | sha256sum)
 COG_CONFIG=${COG_CONFIG%% *}

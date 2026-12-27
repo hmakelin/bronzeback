@@ -49,7 +49,7 @@ gdal.GetDriverByName("PNG").CreateCopy(str(root / "pngs/map.png"), png)
 PY
 
 bash "$indexer" --once >"$root/stdout" 2>"$root/stderr"
-grep -q 'PNG masking:.*blocks excluded' "$root/stdout"
+grep -q 'PNG masking:.*pixels excluded' "$root/stdout"
 cog=$root/managed/orthoimagery/map.tif.tif
 /usr/bin/python3 - "$cog" <<'PY'
 import sys
@@ -66,12 +66,30 @@ mask = band.GetMaskBand().ReadAsArray()
 assert np.all(pixels[32:64, 32:64] == 0)
 assert np.all(mask[32:64, 32:64] == 0)
 assert np.all(mask[32:64, 160:192] == 0)
-assert mask[50, 5] == 255  # PNG boundary buffer.
-assert mask[50, 120] == 255 and mask[50, 135] == 255  # Class boundary.
-assert np.all(mask[96:128, :] == 255)  # Road and its buffer retain whole blocks.
+assert mask[50, 1] == 255 and mask[50, 2] == 0  # PNG boundary buffer.
+assert mask[50, 127] == 255 and mask[50, 128] == 255  # Class boundary.
+assert np.all(mask[40:60, 126:130] == 255)  # Both sides of forest/water boundary.
+assert np.all(pixels[40:60, 126:130] == 80)
+assert mask[50, 125] == 0 and mask[50, 130] == 0
+assert mask[50, 120] == 0 and mask[50, 135] == 0
+assert np.all(mask[94:100, :] == 255)  # Road and 2 m padding.
+assert mask[93, 50] == 0 and mask[100, 50] == 0
 assert mask[0, 0] == 0  # Existing invalid pixels remain invalid.
 assert band.GetOverviewCount() == 2
 assert band.GetMaskBand().GetOverviewCount() == 2
+PY
+
+cp "$cog" "$root/chunk32.tif"
+BRONZEBACK_BLOCK_SIZE=64 bash "$indexer" --once >"$root/stdout" 2>"$root/stderr"
+/usr/bin/python3 - "$root/chunk32.tif" "$cog" <<'PY'
+import sys
+import numpy as np
+from osgeo import gdal
+gdal.UseExceptions()
+first, second = [gdal.Open(path) for path in sys.argv[1:]]
+assert np.array_equal(first.ReadAsArray(), second.ReadAsArray())
+assert np.array_equal(first.GetRasterBand(1).GetMaskBand().ReadAsArray(),
+                      second.GetRasterBand(1).GetMaskBand().ReadAsArray())
 PY
 
 config=$(<"$root/index/.cog-config-sha256")
@@ -119,7 +137,7 @@ gdal.GetDriverByName("PNG").CreateCopy(sys.argv[1], ds)
 PY
 bash "$indexer" --once >"$root/stdout" 2>"$root/stderr"
 [[ $(<"$root/index/.cog-config-sha256") != "$config" ]]
-grep -q 'PNG masking: 0 blocks excluded' "$root/stdout"
+grep -q 'PNG masking: 0 pixels excluded' "$root/stdout"
 
 /usr/bin/python3 - "$root/pngs/map.png" <<'PY'
 import sys

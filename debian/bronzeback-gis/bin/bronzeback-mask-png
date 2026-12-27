@@ -1,5 +1,5 @@
 #!/usr/bin/python3
-"""Exclude whole imagery blocks inside uniform map classes."""
+"""Exclude map-class interiors while preserving buffered boundaries."""
 
 import math
 import os
@@ -8,10 +8,10 @@ import re
 import sys
 
 import numpy as np
-from osgeo import gdal, gdal_array
+from osgeo import gdal
 
 
-def mask_blocks(source_path, vrt_path, png_dir, colors, buffer_m, block_size):
+def mask_interiors(source_path, vrt_path, png_dir, colors, buffer_m, block_size):
     png_path = Path(png_dir) / (Path(source_path).stem + ".png")
     if not png_path.is_file():
         print(f"warning: no mask PNG for {source_path}: {png_path}; keeping imagery", file=sys.stderr)
@@ -40,23 +40,40 @@ def mask_blocks(source_path, vrt_path, png_dir, colors, buffer_m, block_size):
     target_path = str(Path(vrt_path).with_name("masked.tif"))
     for y in range(0, height, block_size):
         h = min(block_size, height - y)
+        ys = np.arange(y, y + h, dtype=np.int64)
+        top = ys * source.RasterYSize // height - pad_y
+        bottom = ((ys + 1) * source.RasterYSize + height - 1) // height + pad_y
         for x in range(0, width, block_size):
             w = min(block_size, width - x)
-            left = x * source.RasterXSize // width - pad_x
-            top = y * source.RasterYSize // height - pad_y
-            right = math.ceil((x + w) * source.RasterXSize / width) + pad_x
-            bottom = math.ceil((y + h) * source.RasterYSize / height) + pad_y
-            if left < 0 or top < 0 or right > png.RasterXSize or bottom > png.RasterYSize:
-                continue
-            pixels = png.ReadAsArray(left, top, right - left, bottom - top)
+            xs = np.arange(x, x + w, dtype=np.int64)
+            left = xs * source.RasterXSize // width - pad_x
+            right = ((xs + 1) * source.RasterXSize + width - 1) // width + pad_x
+            x0, y0 = max(0, int(left[0])), max(0, int(top[0]))
+            x1, y1 = min(png.RasterXSize, int(right[-1])), min(png.RasterYSize, int(bottom[-1]))
+            pixels = png.ReadAsArray(x0, y0, x1 - x0, y1 - y0)
             if palette:
                 rgba = entries[pixels]
             else:
                 rgba = pixels.transpose(1, 2, 0)
-            first = rgba[0, 0, :3]
-            if tuple(first) not in colors or not np.all(rgba[:, :, :3] == first):
-                continue
-            if rgba.shape[2] == 4 and not np.all(rgba[:, :, 3] == 255):
+            within_map = ((top >= 0) & (bottom <= png.RasterYSize))[:, None] & (
+                (left >= 0) & (right <= png.RasterXSize))[None, :]
+            t = np.clip(top - y0, 0, y1 - y0)
+            b = np.clip(bottom - y0, 0, y1 - y0)
+            l = np.clip(left - x0, 0, x1 - x0)
+            r = np.clip(right - x0, 0, x1 - x0)
+            excluded = np.zeros((h, w), dtype=bool)
+            for color in colors:
+                matches = np.all(rgba[:, :, :3] == color, axis=2)
+                if rgba.shape[2] == 4:
+                    matches &= rgba[:, :, 3] == 255
+                integral = np.pad(
+                    (~matches).cumsum(axis=0, dtype=np.int64).cumsum(axis=1),
+                    ((1, 0), (1, 0)),
+                )
+                invalid = (integral[b[:, None], r] - integral[t[:, None], r] -
+                           integral[b[:, None], l] + integral[t[:, None], l])
+                excluded |= within_map & (invalid == 0)
+            if not np.any(excluded):
                 continue
             if masked is None:
                 gdal.SetConfigOption("GDAL_TIFF_INTERNAL_MASK", "YES")
@@ -68,18 +85,23 @@ def mask_blocks(source_path, vrt_path, png_dir, colors, buffer_m, block_size):
                     masked.GetRasterBand(1).CreateMaskBand(gdal.GMF_PER_DATASET)
                     masked.GetRasterBand(1).GetMaskBand().Fill(255)
             band = masked.GetRasterBand(1)
-            band.WriteArray(np.zeros(
-                (h, w), dtype=gdal_array.GDALTypeCodeToNumericTypeCode(band.DataType)), x, y)
-            band.GetMaskBand().WriteArray(np.zeros((h, w), dtype=np.uint8), x, y)
-            count += 1
+            values = band.ReadAsArray(x, y, w, h)
+            validity = band.GetMaskBand().ReadAsArray(x, y, w, h)
+            values[excluded] = 0
+            validity[excluded] = 0
+            band.WriteArray(values, x, y)
+            band.GetMaskBand().WriteArray(validity, x, y)
+            count += int(np.count_nonzero(excluded))
     if masked is not None:
+        masked.FlushCache()
+        band = None
         masked = None
         output = None
         replacement = vrt_path + ".tmp"
         translated = gdal.Translate(replacement, target_path, format="VRT")
         translated = None
         os.replace(replacement, vrt_path)
-    print(f"PNG masking: {count} blocks excluded for {source_path}")
+    print(f"PNG masking: {count} pixels excluded for {source_path}")
 
 
 if __name__ == "__main__":
@@ -93,6 +115,6 @@ if __name__ == "__main__":
         buffer_m = float(buffer_text)
         if not math.isfinite(buffer_m) or buffer_m < 0:
             raise ValueError("mask buffer must be finite and non-negative")
-        mask_blocks(source, vrt, directory, colors, buffer_m, int(block_text))
+        mask_interiors(source, vrt, directory, colors, buffer_m, int(block_text))
     except (OSError, ValueError, RuntimeError) as exc:
         sys.exit(f"error: PNG masking failed: {exc}")

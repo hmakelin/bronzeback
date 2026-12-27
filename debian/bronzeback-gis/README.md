@@ -93,12 +93,14 @@ must use a projected CRS in metres. Paletted and RGB/RGBA PNGs are supported.
 
 `BRONZEBACK_MASK_COLORS` is a comma-separated list of exact RGB hex codes
 (default `#ffffff,#caedfb`, forest and water for the supplied NLS maps).
-Different maps require their own confirmed colors. A complete output COG
-block is excluded only when its corresponding PNG section **and buffer**
+Different maps require their own confirmed colors. An output pixel is
+excluded only when its corresponding PNG section **and buffer**
 are entirely one configured color, with no transparent pixels.
 `BRONZEBACK_MASK_BUFFER_METRES` defaults to `50`. This conservative,
-rectangular buffer preserves entire blocks near roads, class boundaries,
-and PNG edges. Mixed forest/water blocks are retained too.
+rectangular buffer preserves pixels near roads, class boundaries,
+and PNG edges, including boundaries between selected classes such as forest
+and water. Other interior pixels are excluded even within mixed COG blocks;
+the COG block size does not determine the exclusion geometry.
 
 Excluded pixels are set to zero and made invalid in the existing raster mask
 before overview generation and compression. Original invalid pixels remain
