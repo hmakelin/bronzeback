@@ -1,0 +1,11 @@
+services:
+  gis:
+    environment:
+      BRONZEBACK_MASK_PNG_DIR: /mask-pngs
+      BRONZEBACK_MASK_COLORS: "${BRONZEBACK_MASK_COLORS:-#ffffff,#caedfb}"
+      BRONZEBACK_MASK_BUFFER_METRES: "${BRONZEBACK_MASK_BUFFER_METRES:-50}"
+    volumes:
+      - type: bind
+        source: "${BRONZEBACK_MASK_PNG_DIR:?Set BRONZEBACK_MASK_PNG_DIR to the host PNG directory}"
+        target: /mask-pngs
+        read_only: true

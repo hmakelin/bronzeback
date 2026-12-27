@@ -83,6 +83,36 @@ causes existing managed COGs to be rebuilt on the next service startup; the
 original source files are not changed. Temporary disk space is needed during
 conversion.
 
+### Optional PNG class masking
+
+Set `BRONZEBACK_MASK_PNG_DIR` to enable experimental exclusion using
+same-name PNG maps: `area.jp2` looks up `area.png` directly in that directory.
+PNGs without georeferencing inherit the matching source's extent and
+orientation; their dimensions must exactly match the source grid. The source
+must use a projected CRS in metres. Paletted and RGB/RGBA PNGs are supported.
+
+`BRONZEBACK_MASK_COLORS` is a comma-separated list of exact RGB hex codes
+(default `#ffffff,#caedfb`, forest and water for the supplied NLS maps).
+Different maps require their own confirmed colors. A complete output COG
+block is excluded only when its corresponding PNG section **and buffer**
+are entirely one configured color, with no transparent pixels.
+`BRONZEBACK_MASK_BUFFER_METRES` defaults to `50`. This conservative,
+rectangular buffer preserves entire blocks near roads, class boundaries,
+and PNG edges. Mixed forest/water blocks are retained too.
+
+Excluded pixels are set to zero and made invalid in the existing raster mask
+before overview generation and compression. Original invalid pixels remain
+invalid. JPEG can introduce values near excluded boundaries; the validity
+mask, rather than zero intensity, identifies exclusions. Missing PNGs produce
+a warning and retain imagery; malformed or mismatched PNGs fail conversion
+and preserve any previous COG. Masking is disabled when the directory is unset.
+This scheme is not evidence that the excluded regions are unmatchable.
+
+Restart after changing PNG content, directory, colors, or buffer. The service
+hashes PNG contents at startup to trigger reconversion; it does not watch the
+PNG directory for live changes. Sources are never modified. Additional
+temporary lossless imagery is needed when blocks are excluded.
+
 At startup the service reconciles the complete source and generated trees,
 reusing valid COGs that are newer than their sources. Missing, invalid, or
 outdated COGs are converted again. Changes to COG conversion settings trigger
@@ -139,4 +169,5 @@ tests/test-indexer.sh
 tests/test-grayscale.sh
 tests/test-color-depth.sh
 bash tests/test-overviews.sh
+bash tests/test-png-mask.sh
 ```

@@ -12,6 +12,9 @@ BLOCK_SIZE=${BRONZEBACK_BLOCK_SIZE:-512}
 OVERVIEW_FACTOR=${BRONZEBACK_OVERVIEW_FACTOR:-4}
 DOWNSCALE=${BRONZEBACK_DOWNSCALE_FACTOR:-1}
 COLOR_BITS=${BRONZEBACK_COLOR_BITS:-4}
+MASK_PNG_DIR=${BRONZEBACK_MASK_PNG_DIR:-}
+MASK_COLORS=${BRONZEBACK_MASK_COLORS:-#ffffff,#caedfb}
+MASK_BUFFER=${BRONZEBACK_MASK_BUFFER_METRES:-50}
 DEBOUNCE=${BRONZEBACK_INDEX_DEBOUNCE:-5}
 MAX_DELAY=${BRONZEBACK_INDEX_MAX_DELAY:-60}
 read -r -a INDEX_ARGS <<< "${BRONZEBACK_GDALTINDEX_ARGS:--write_absolute_path -tileindex location -t_srs EPSG:4326 -src_srs_name src_srs}"
@@ -43,7 +46,22 @@ ORTHO_INDEX=$(realpath -m -- "$ORTHO_INDEX")
 ORTHO_SOURCE=$INCOMING_DIR/orthoimagery
 ORTHO_MANAGED=$MANAGED_DIR/orthoimagery
 COG_CONFIG_FILE=$INDEX_DIR/.cog-config-sha256
-COG_CONFIG=$(printf '%s\0' grayscale-color-depth-v1 "$COMPRESSION" "$JPEG_QUALITY" "$BLOCK_SIZE" "$DOWNSCALE" "$COLOR_BITS" "$OVERVIEW_FACTOR" | sha256sum)
+MASK_CONFIG=
+if [[ -n $MASK_PNG_DIR ]]; then
+    [[ -d $MASK_PNG_DIR ]] || die "mask PNG directory does not exist: $MASK_PNG_DIR"
+    MASK_PNG_DIR=$(realpath -- "$MASK_PNG_DIR")
+    [[ $MASK_COLORS =~ ^#[[:xdigit:]]{6}(,#[[:xdigit:]]{6})*$ ]] \
+        || die "mask colors must be comma-separated #RRGGBB values"
+    [[ $MASK_BUFFER =~ ^[0-9]+([.][0-9]+)?$ ]] || die "mask buffer must be non-negative metres"
+    MASK_CONFIG=$(find "$MASK_PNG_DIR" -maxdepth 1 -type f -name '*.png' -print0 |
+        sort -z | xargs -0 -r sha256sum | sha256sum)
+    MASK_CONFIG="$MASK_PNG_DIR $MASK_COLORS $MASK_BUFFER $MASK_CONFIG"
+fi
+CONFIG_VALUES=(grayscale-color-depth-v1 "$COMPRESSION" "$JPEG_QUALITY" "$BLOCK_SIZE" "$DOWNSCALE" "$COLOR_BITS" "$OVERVIEW_FACTOR")
+if [[ -n $MASK_PNG_DIR ]]; then
+    CONFIG_VALUES+=(png-mask-v1 "$MASK_CONFIG")
+fi
+COG_CONFIG=$(printf '%s\0' "${CONFIG_VALUES[@]}" | sha256sum)
 COG_CONFIG=${COG_CONFIG%% *}
 
 [[ -d $ORTHO_SOURCE ]] || die "incoming directory must contain an orthoimagery directory"
@@ -135,6 +153,8 @@ convert_source() {
     staging=$(mktemp -d -p "$target_dir" .bronzeback-vrt.XXXXXX) || { rm -f -- "$tmp"; return 1; }
     if /usr/bin/python3 "$(dirname -- "${BASH_SOURCE[0]}")/bronzeback-grayscale-vrt" \
             "$source" "$staging/source.vrt" "$staging/grayscale.vrt" "$DOWNSCALE" "$COLOR_BITS" &&
+            { [[ -z $MASK_PNG_DIR ]] || /usr/bin/python3 "$(dirname -- "${BASH_SOURCE[0]}")/bronzeback-mask-png" \
+                "$source" "$staging/output.vrt" "$MASK_PNG_DIR" "$MASK_COLORS" "$MASK_BUFFER" "$BLOCK_SIZE"; } &&
             info=$("$GDALINFO" "$staging/output.vrt") &&
             [[ $info =~ Size\ is\ ([0-9]+),\ ([0-9]+) ]]; then
         width=${BASH_REMATCH[1]}

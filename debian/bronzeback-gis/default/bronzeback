@@ -19,6 +19,12 @@
 #BRONZEBACK_DOWNSCALE_FACTOR=1
 # Grayscale bits per pixel, 1-8; 8 preserves byte-valued grayscale.
 #BRONZEBACK_COLOR_BITS=4
+# Optional same-name, same-grid PNG classification maps; unset disables masking.
+#BRONZEBACK_MASK_PNG_DIR=/path/to/pngs
+# Exact NLS forest and water colors; no color tolerance is applied.
+#BRONZEBACK_MASK_COLORS="#ffffff,#caedfb"
+# Preserve this distance around class boundaries and PNG edges.
+#BRONZEBACK_MASK_BUFFER_METRES=50
 # GTI options preserve absolute locations, WGS84 footprints, and source SRS.
 #BRONZEBACK_GDALTINDEX_ARGS="-write_absolute_path -tileindex location -t_srs EPSG:4326 -src_srs_name src_srs"
 

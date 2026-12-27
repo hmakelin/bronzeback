@@ -1,3 +1,4 @@
 bin/bronzeback-indexer usr/lib/bronzeback/
 bin/bronzeback-grayscale-vrt usr/lib/bronzeback/
+bin/bronzeback-mask-png usr/lib/bronzeback/
 default/bronzeback etc/default/

@@ -1,0 +1,98 @@
+#!/usr/bin/python3
+"""Exclude whole imagery blocks inside uniform map classes."""
+
+import math
+import os
+from pathlib import Path
+import re
+import sys
+
+import numpy as np
+from osgeo import gdal, gdal_array
+
+
+def mask_blocks(source_path, vrt_path, png_dir, colors, buffer_m, block_size):
+    png_path = Path(png_dir) / (Path(source_path).stem + ".png")
+    if not png_path.is_file():
+        print(f"warning: no mask PNG for {source_path}: {png_path}; keeping imagery", file=sys.stderr)
+        return
+    source = gdal.Open(source_path)
+    png = gdal.Open(str(png_path))
+    output = gdal.Open(vrt_path)
+    if (png.RasterXSize, png.RasterYSize) != (source.RasterXSize, source.RasterYSize):
+        raise ValueError(f"mask PNG dimensions must match source: {png_path}")
+    srs = source.GetSpatialRef()
+    if srs is None or not srs.IsProjected() or not math.isclose(srs.GetLinearUnits(), 1):
+        raise ValueError("PNG masking requires a projected source CRS in metres")
+    transform = source.GetGeoTransform()
+    # Rows/columns of the inverse affine transform bound a metre-radius buffer.
+    inverse = gdal.InvGeoTransform(transform)
+    pad_x = math.ceil(buffer_m * math.hypot(inverse[1], inverse[2]))
+    pad_y = math.ceil(buffer_m * math.hypot(inverse[4], inverse[5]))
+    palette = png.GetRasterBand(1).GetColorTable()
+    if palette:
+        entries = np.array([palette.GetColorEntry(i) for i in range(palette.GetCount())])
+    elif png.RasterCount not in (3, 4):
+        raise ValueError("mask PNG must have a palette or RGB/RGBA bands")
+    width, height = output.RasterXSize, output.RasterYSize
+    masked = None
+    count = 0
+    target_path = str(Path(vrt_path).with_name("masked.tif"))
+    for y in range(0, height, block_size):
+        h = min(block_size, height - y)
+        for x in range(0, width, block_size):
+            w = min(block_size, width - x)
+            left = x * source.RasterXSize // width - pad_x
+            top = y * source.RasterYSize // height - pad_y
+            right = math.ceil((x + w) * source.RasterXSize / width) + pad_x
+            bottom = math.ceil((y + h) * source.RasterYSize / height) + pad_y
+            if left < 0 or top < 0 or right > png.RasterXSize or bottom > png.RasterYSize:
+                continue
+            pixels = png.ReadAsArray(left, top, right - left, bottom - top)
+            if palette:
+                rgba = entries[pixels]
+            else:
+                rgba = pixels.transpose(1, 2, 0)
+            first = rgba[0, 0, :3]
+            if tuple(first) not in colors or not np.all(rgba[:, :, :3] == first):
+                continue
+            if rgba.shape[2] == 4 and not np.all(rgba[:, :, 3] == 255):
+                continue
+            if masked is None:
+                gdal.SetConfigOption("GDAL_TIFF_INTERNAL_MASK", "YES")
+                masked = gdal.Translate(
+                    target_path, output, format="GTiff", bandList=[1], maskBand="mask,1",
+                    creationOptions=["TILED=YES", "COMPRESS=DEFLATE", "BIGTIFF=IF_SAFER"],
+                )
+                if masked.GetRasterBand(1).GetMaskFlags() & gdal.GMF_ALL_VALID:
+                    masked.GetRasterBand(1).CreateMaskBand(gdal.GMF_PER_DATASET)
+                    masked.GetRasterBand(1).GetMaskBand().Fill(255)
+            band = masked.GetRasterBand(1)
+            band.WriteArray(np.zeros(
+                (h, w), dtype=gdal_array.GDALTypeCodeToNumericTypeCode(band.DataType)), x, y)
+            band.GetMaskBand().WriteArray(np.zeros((h, w), dtype=np.uint8), x, y)
+            count += 1
+    if masked is not None:
+        masked = None
+        output = None
+        replacement = vrt_path + ".tmp"
+        translated = gdal.Translate(replacement, target_path, format="VRT")
+        translated = None
+        os.replace(replacement, vrt_path)
+    print(f"PNG masking: {count} blocks excluded for {source_path}")
+
+
+if __name__ == "__main__":
+    gdal.UseExceptions()
+    try:
+        source, vrt, directory, color_text, buffer_text, block_text = sys.argv[1:]
+        tokens = color_text.split(",")
+        if not all(re.fullmatch(r"#[0-9a-fA-F]{6}", token.strip()) for token in tokens):
+            raise ValueError("mask colors must be comma-separated #RRGGBB values")
+        colors = {tuple(bytes.fromhex(token.strip()[1:])) for token in tokens}
+        buffer_m = float(buffer_text)
+        if not math.isfinite(buffer_m) or buffer_m < 0:
+            raise ValueError("mask buffer must be finite and non-negative")
+        mask_blocks(source, vrt, directory, colors, buffer_m, int(block_text))
+    except (OSError, ValueError, RuntimeError) as exc:
+        sys.exit(f"error: PNG masking failed: {exc}")

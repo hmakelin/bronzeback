@@ -149,6 +149,23 @@ Start the GIS dependency chain with:
 docker compose -f compose/docker-compose.yaml up --build -d gis
 ```
 
+To enable optional PNG class masking, use the additional Compose file:
+
+```sh
+BRONZEBACK_MASK_PNG_DIR=/home/hmakelin/workspace/espoomaps/pngs \
+docker compose -f compose/docker-compose.yaml -f compose/gis-mask.yaml up --build -d gis
+```
+
+This mounts the host maps read-only. Exact class colors default to
+`#ffffff,#caedfb` (forest/water for these NLS maps); configure
+`BRONZEBACK_MASK_COLORS` for other maps and `BRONZEBACK_MASK_BUFFER_METRES`
+for the boundary buffer (default 50 m). Only whole COG blocks surrounded by
+one uniform selected class are excluded; road and shoreline boundaries are
+retained conservatively. PNGs must share the corresponding source raster's
+name, dimensions, extent, and orientation. Missing PNGs log a warning and
+leave imagery intact. Restart GIS after PNG changes.
+See [PNG masking details](../debian/bronzeback-gis/README.md#optional-png-class-masking).
+
 The named volume persists across `docker compose down` and is deleted by
 `docker compose down --volumes`. The former `BRONZEBACK_DATA_DIR` bind mount is
 no longer used; existing files on the host are not moved or deleted.
