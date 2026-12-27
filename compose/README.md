@@ -126,7 +126,15 @@ file to adjust the size/quality tradeoff, then recreate GIS. You can also set
 `DEFLATE`; the quality setting applies only to JPEG. WEBP does not support
 single-band COGs. Changing these
 settings rebuilds the managed COGs on the next GIS startup. JPEG is lossy and
-requires byte-valued imagery. Set `BRONZEBACK_DOWNSCALE_FACTOR` in Compose's
+requires byte-valued imagery. Set `BRONZEBACK_OVERVIEW_FACTOR` in Compose's
+`.env` to an integer from 2 to 1024 to control the reduction between COG
+overview levels. The default is 4; 2 restores the previous pyramid. For large
+images, the overview pixel area is approximately 7% of the full-resolution
+area at factor 4, versus 33% at factor 2; actual disk usage varies. Larger
+factors can affect intermediate-resolution reads. Changing the setting
+rebuilds COGs on the next GIS startup and conversion needs temporary space
+for a lossless full-resolution intermediate and its overviews.
+Set `BRONZEBACK_DOWNSCALE_FACTOR` in Compose's
 `.env` to an integer from 1 to 1024 (default 1) to reduce image dimensions
 before compression; for example, 2 approximately halves each dimension.
 Downscaling uses average resampling and conservatively masks any output pixel

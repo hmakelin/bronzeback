@@ -9,6 +9,7 @@ ORTHO_INDEX=${BRONZEBACK_ORTHO_INDEX:-$INDEX_DIR/orthoimagery.gti.gpkg}
 COMPRESSION=${BRONZEBACK_COMPRESSION:-JPEG}
 JPEG_QUALITY=${BRONZEBACK_JPEG_QUALITY:-70}
 BLOCK_SIZE=${BRONZEBACK_BLOCK_SIZE:-512}
+OVERVIEW_FACTOR=${BRONZEBACK_OVERVIEW_FACTOR:-4}
 DOWNSCALE=${BRONZEBACK_DOWNSCALE_FACTOR:-1}
 COLOR_BITS=${BRONZEBACK_COLOR_BITS:-4}
 DEBOUNCE=${BRONZEBACK_INDEX_DEBOUNCE:-5}
@@ -16,6 +17,7 @@ MAX_DELAY=${BRONZEBACK_INDEX_MAX_DELAY:-60}
 read -r -a INDEX_ARGS <<< "${BRONZEBACK_GDALTINDEX_ARGS:--write_absolute_path -tileindex location -t_srs EPSG:4326 -src_srs_name src_srs}"
 GDALINFO=${BRONZEBACK_GDALINFO:-gdalinfo}
 GDALTRANSLATE=${BRONZEBACK_GDALTRANSLATE:-gdal_translate}
+GDALADDO=${BRONZEBACK_GDALADDO:-gdaladdo}
 GDALTINDEX=${BRONZEBACK_GDALTINDEX:-gdaltindex}
 OGRINFO=${BRONZEBACK_OGRINFO:-ogrinfo}
 INOTIFYWAIT=${BRONZEBACK_INOTIFYWAIT:-inotifywait}
@@ -24,7 +26,7 @@ log() { printf '%s\n' "$*"; }
 error() { log "error: $*" >&2; }
 die() { error "$*"; exit 1; }
 
-for tool in "$GDALINFO" "$GDALTRANSLATE" "$GDALTINDEX" "$OGRINFO"; do
+for tool in "$GDALINFO" "$GDALTRANSLATE" "$GDALADDO" "$GDALTINDEX" "$OGRINFO"; do
     command -v "$tool" >/dev/null || die "'$tool' not found"
 done
 if [[ ${1:-} != --once ]]; then
@@ -41,7 +43,7 @@ ORTHO_INDEX=$(realpath -m -- "$ORTHO_INDEX")
 ORTHO_SOURCE=$INCOMING_DIR/orthoimagery
 ORTHO_MANAGED=$MANAGED_DIR/orthoimagery
 COG_CONFIG_FILE=$INDEX_DIR/.cog-config-sha256
-COG_CONFIG=$(printf '%s\0' grayscale-color-depth-v1 "$COMPRESSION" "$JPEG_QUALITY" "$BLOCK_SIZE" "$DOWNSCALE" "$COLOR_BITS" | sha256sum)
+COG_CONFIG=$(printf '%s\0' grayscale-color-depth-v1 "$COMPRESSION" "$JPEG_QUALITY" "$BLOCK_SIZE" "$DOWNSCALE" "$COLOR_BITS" "$OVERVIEW_FACTOR" | sha256sum)
 COG_CONFIG=${COG_CONFIG%% *}
 
 [[ -d $ORTHO_SOURCE ]] || die "incoming directory must contain an orthoimagery directory"
@@ -54,6 +56,8 @@ COG_CONFIG=${COG_CONFIG%% *}
     || die "index directory must be separate from managed directory"
 [[ $ORTHO_INDEX == "$INDEX_DIR"/* ]] || die "catalog must be inside index directory"
 [[ $BLOCK_SIZE =~ ^[1-9][0-9]*$ ]] || die "block size must be a positive integer"
+[[ $OVERVIEW_FACTOR =~ ^[1-9][0-9]{0,3}$ ]] && (( OVERVIEW_FACTOR >= 2 && OVERVIEW_FACTOR <= 1024 )) \
+    || die "overview factor must be an integer from 2 to 1024"
 [[ $JPEG_QUALITY =~ ^([1-9]|[1-9][0-9]|100)$ ]] || die "JPEG quality must be an integer from 1 to 100"
 [[ $DOWNSCALE =~ ^[1-9][0-9]{0,3}$ ]] && (( DOWNSCALE <= 1024 )) \
     || die "downscale factor must be an integer from 1 to 1024"
@@ -112,9 +116,10 @@ validate_cog() {
 }
 
 convert_source() {
-    local source=$1 target=$2 target_dir tmp staging
+    local source=$1 target=$2 target_dir tmp staging info width height level input
+    local -a levels=() selection_args=(-b 1 -mask mask,1)
     local creation_args=(-co "COMPRESS=$COMPRESSION" -co "BLOCKSIZE=$BLOCK_SIZE"
-        -co BIGTIFF=IF_SAFER -co OVERVIEWS=AUTO)
+        -co BIGTIFF=IF_SAFER -co OVERVIEWS=FORCE_USE_EXISTING)
     if [[ ${COMPRESSION^^} == JPEG ]]; then
         creation_args+=(-co "QUALITY=$JPEG_QUALITY" -co "OVERVIEW_QUALITY=$JPEG_QUALITY")
     fi
@@ -130,8 +135,39 @@ convert_source() {
     staging=$(mktemp -d -p "$target_dir" .bronzeback-vrt.XXXXXX) || { rm -f -- "$tmp"; return 1; }
     if /usr/bin/python3 "$(dirname -- "${BASH_SOURCE[0]}")/bronzeback-grayscale-vrt" \
             "$source" "$staging/source.vrt" "$staging/grayscale.vrt" "$DOWNSCALE" "$COLOR_BITS" &&
-            "$GDALTRANSLATE" -q -of COG -b 1 -mask mask,1 \
-            "${creation_args[@]}" "$staging/output.vrt" "$tmp" &&
+            info=$("$GDALINFO" "$staging/output.vrt") &&
+            [[ $info =~ Size\ is\ ([0-9]+),\ ([0-9]+) ]]; then
+        width=${BASH_REMATCH[1]}
+        height=${BASH_REMATCH[2]}
+        level=1
+        while (( width > BLOCK_SIZE || height > BLOCK_SIZE )); do
+            width=$(( (width + OVERVIEW_FACTOR - 1) / OVERVIEW_FACTOR ))
+            height=$(( (height + OVERVIEW_FACTOR - 1) / OVERVIEW_FACTOR ))
+            level=$(( level * OVERVIEW_FACTOR ))
+            levels+=("$level")
+        done
+        input=$staging/output.vrt
+        if (( ${#levels[@]} )); then
+            input=$staging/overview-source.tif
+            if ! GDAL_TIFF_INTERNAL_MASK=YES "$GDALTRANSLATE" -q -of GTiff \
+                    -co TILED=YES -co COMPRESS=DEFLATE -co BIGTIFF=IF_SAFER \
+                    "${selection_args[@]}" "$staging/output.vrt" "$input" ||
+                    ! "$GDALADDO" -q -r cubic "$input" "${levels[@]}"; then
+                rm -rf -- "$staging"
+                rm -f -- "$tmp"
+                error "FAILED to create overviews for $source; keeping any previous COG"
+                return 1
+            fi
+            selection_args=()
+        fi
+    else
+        rm -rf -- "$staging"
+        rm -f -- "$tmp"
+        error "FAILED to prepare $source; keeping any previous COG"
+        return 1
+    fi
+    if "$GDALTRANSLATE" -q -of COG "${selection_args[@]}" \
+            "${creation_args[@]}" "$input" "$tmp" &&
             validate_cog "$tmp" &&
             chmod 0640 -- "$tmp" &&
             mv -f -- "$tmp" "$target"; then

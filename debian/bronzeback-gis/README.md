@@ -47,6 +47,17 @@ lossless compression for other data types. WEBP does not support single-band
 COGs. Unsupported band layouts fail conversion rather than silently discarding
 bands. The original source rasters remain in the incoming directory.
 
+Set `BRONZEBACK_OVERVIEW_FACTOR` to an integer from 2 to 1024 to control
+the reduction between successive COG overview levels. The default, `4`,
+produces levels at 1/4, 1/16, and so on of the original width and height;
+set it to `2` for the previous pyramid. For large rasters, the uncompressed
+overview pixel area is approximately 7% of the full-resolution image with
+factor 4, versus 33% with factor 2. Actual file sizes depend on compression,
+tile padding, masks, and image content. Larger factors may reduce quality or
+increase work when reading at intermediate resolutions. Changing the factor
+rebuilds managed COGs on the next service startup. Conversion requires
+temporary space for a lossless full-resolution intermediate and its overviews.
+
 Set `BRONZEBACK_COLOR_BITS` to an integer from 1 to 8 to quantize byte-valued
 grayscale after downscaling and before compression. The default, `4`, maps
 values to the nearest of 16 evenly spaced levels from 0 to 255; set it to `8`
@@ -127,4 +138,5 @@ dpkg-buildpackage -us -uc -b
 tests/test-indexer.sh
 tests/test-grayscale.sh
 tests/test-color-depth.sh
+bash tests/test-overviews.sh
 ```

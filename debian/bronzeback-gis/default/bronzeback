@@ -13,6 +13,8 @@
 # JPEG quality, from 1 (smallest) to 100 (highest).
 #BRONZEBACK_JPEG_QUALITY=70
 #BRONZEBACK_BLOCK_SIZE=512
+# Integer reduction between successive overview levels, from 2 to 1024.
+#BRONZEBACK_OVERVIEW_FACTOR=4
 # Integer reduction factor: 1 keeps native resolution; 2 halves image dimensions.
 #BRONZEBACK_DOWNSCALE_FACTOR=1
 # Grayscale bits per pixel, 1-8; 8 preserves byte-valued grayscale.
