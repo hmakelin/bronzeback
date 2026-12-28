@@ -157,11 +157,11 @@ docker compose -f compose/docker-compose.yaml -f compose/gis-mask.yaml up --buil
 ```
 
 This mounts the host maps read-only. Exact class colors default to
-`#ffffff,#caedfb` (forest/water for these NLS maps); configure
+`#ffffff,#caedfb,#fffcd6` (forest, water and fields for these NLS maps); configure
 `BRONZEBACK_MASK_COLORS` for other maps and `BRONZEBACK_MASK_BUFFER_METRES`
 for the boundary buffer (default 50 m). Pixels are excluded only when their
 padded PNG neighborhood is one uniform selected class; road and shoreline
-boundaries, including forest/water transitions, are retained conservatively. PNGs must share the corresponding source raster's
+boundaries, including transitions between forest, water and fields, are retained conservatively. PNGs must share the corresponding source raster's
 name, dimensions, extent, and orientation. Missing PNGs log a warning and
 leave imagery intact. Restart GIS after PNG changes.
 See [PNG masking details](../debian/bronzeback-gis/README.md#optional-png-class-masking).

@@ -38,12 +38,14 @@ band.GetMaskBand().WriteArray(np.zeros((16, 16), dtype=np.uint8), 0, 0)
 source = None
 png = gdal.GetDriverByName("MEM").Create("", 512, 512, 1, gdal.GDT_Byte)
 table = gdal.ColorTable()
-for i, color in enumerate([(255,255,255,255), (202,237,251,255), (0,0,0,255)]):
+for i, color in enumerate([(255,255,255,255), (202,237,251,255),
+                           (0,0,0,255), (255,252,214,255)]):
     table.SetColorEntry(i, color)
 png.GetRasterBand(1).SetColorTable(table)
 classes = np.zeros((512, 512), dtype=np.uint8)
 classes[:, 256:] = 1
 classes[192:196, :] = 2
+classes[320:, :] = 3
 png.GetRasterBand(1).WriteArray(classes)
 gdal.GetDriverByName("PNG").CreateCopy(str(root / "pngs/map.png"), png)
 PY
@@ -74,6 +76,11 @@ assert mask[50, 125] == 0 and mask[50, 130] == 0
 assert mask[50, 120] == 0 and mask[50, 135] == 0
 assert np.all(mask[94:100, :] == 255)  # Road and 2 m padding.
 assert mask[93, 50] == 0 and mask[100, 50] == 0
+assert mask[200, 50] == 0 and mask[200, 180] == 0  # Field interior.
+assert np.all(mask[158:162, 40:90] == 255)  # Forest/field boundary and buffer.
+assert np.all(mask[158:162, 160:210] == 255)  # Water/field boundary and buffer.
+assert mask[157, 50] == 0 and mask[162, 50] == 0
+assert mask[157, 180] == 0 and mask[162, 180] == 0
 assert mask[0, 0] == 0  # Existing invalid pixels remain invalid.
 assert band.GetOverviewCount() == 2
 assert band.GetMaskBand().GetOverviewCount() == 2
@@ -90,6 +97,19 @@ first, second = [gdal.Open(path) for path in sys.argv[1:]]
 assert np.array_equal(first.ReadAsArray(), second.ReadAsArray())
 assert np.array_equal(first.GetRasterBand(1).GetMaskBand().ReadAsArray(),
                       second.GetRasterBand(1).GetMaskBand().ReadAsArray())
+PY
+
+config=$(<"$root/index/.cog-config-sha256")
+BRONZEBACK_MASK_COLORS='#ffffff,#caedfb' bash "$indexer" --once >"$root/stdout" 2>"$root/stderr"
+[[ $(<"$root/index/.cog-config-sha256") != "$config" ]]
+/usr/bin/python3 - "$cog" <<'PY'
+import sys
+from osgeo import gdal
+gdal.UseExceptions()
+dataset = gdal.Open(sys.argv[1])
+mask = dataset.GetRasterBand(1).GetMaskBand().ReadAsArray()
+assert mask[200, 50] == 255 and mask[200, 180] == 255
+assert mask[50, 50] == 0 and mask[50, 180] == 0
 PY
 
 config=$(<"$root/index/.cog-config-sha256")

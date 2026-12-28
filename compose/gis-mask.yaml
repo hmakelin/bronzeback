@@ -2,7 +2,7 @@ services:
   gis:
     environment:
       BRONZEBACK_MASK_PNG_DIR: /mask-pngs
-      BRONZEBACK_MASK_COLORS: "${BRONZEBACK_MASK_COLORS:-#ffffff,#caedfb}"
+      BRONZEBACK_MASK_COLORS: "${BRONZEBACK_MASK_COLORS:-#ffffff,#caedfb,#fffcd6}"
       BRONZEBACK_MASK_BUFFER_METRES: "${BRONZEBACK_MASK_BUFFER_METRES:-50}"
     volumes:
       - type: bind

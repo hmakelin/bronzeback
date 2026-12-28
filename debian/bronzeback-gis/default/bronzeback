@@ -21,8 +21,8 @@
 #BRONZEBACK_COLOR_BITS=4
 # Optional same-name, same-grid PNG classification maps; unset disables masking.
 #BRONZEBACK_MASK_PNG_DIR=/path/to/pngs
-# Exact NLS forest and water colors; no color tolerance is applied.
-#BRONZEBACK_MASK_COLORS="#ffffff,#caedfb"
+# Exact NLS forest, water and field colors; no color tolerance is applied.
+#BRONZEBACK_MASK_COLORS="#ffffff,#caedfb,#fffcd6"
 # Preserve this distance around class boundaries and PNG edges.
 #BRONZEBACK_MASK_BUFFER_METRES=50
 # GTI options preserve absolute locations, WGS84 footprints, and source SRS.
