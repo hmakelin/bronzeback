@@ -147,6 +147,23 @@ for bits in 0 9 1.5 -1 invalid; do
     grep -q 'color bits must be an integer from 1 to 8' "$root/stderr"
 done
 
+for mode in bilateral none; do
+    inode=$(stat -c %i "$cog")
+    if BRONZEBACK_INOTIFYWAIT=/bin/true BRONZEBACK_COMPRESSION=DEFLATE \
+        BRONZEBACK_DENOISE=$mode bash "$indexer" >"$root/stdout" 2>"$root/stderr"; then
+        printf 'Stopped watcher unexpectedly succeeded\n' >&2
+        exit 1
+    fi
+    grep -q 'COG settings changed' "$root/stdout"
+    ! grep -q 'FAILED' "$root/stderr"
+    [[ $(stat -c %i "$cog") != "$inode" ]]
+done
+if BRONZEBACK_DENOISE=invalid bash "$indexer" --once >"$root/stdout" 2>"$root/stderr"; then
+    printf 'Invalid denoising mode was accepted\n' >&2
+    exit 1
+fi
+grep -q 'denoise must be none or bilateral' "$root/stderr"
+
 BRONZEBACK_COMPRESSION=JPEG bash "$indexer" --once
 gdalinfo "$cog" | grep -q 'JPEG_QUALITY=70'
 /usr/bin/python3 - "$cog" <<'PY'

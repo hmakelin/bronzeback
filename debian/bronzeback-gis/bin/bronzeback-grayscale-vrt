@@ -109,7 +109,42 @@ def quantize(source_vrt, output_vrt, bits):
     ET.ElementTree(root).write(output_vrt, encoding="utf-8", xml_declaration=True)
 
 
-def main(source, source_vrt, grayscale_vrt, factor, bits):
+def denoise(source_vrt, output_vrt):
+    import cv2
+
+    source = gdal.Open(source_vrt)
+    if source.GetRasterBand(1).DataType != gdal.GDT_Byte:
+        raise ValueError("bilateral denoising requires byte-valued grayscale")
+    target_path = os.path.join(os.path.dirname(output_vrt), "denoised.tif")
+    target = gdal.Translate(
+        target_path, source, format="GTiff", bandList=[1], maskBand="mask,1",
+        creationOptions=["TILED=YES", "COMPRESS=DEFLATE", "BIGTIFF=IF_SAFER"],
+    )
+    width, height = source.RasterXSize, source.RasterYSize
+    for top in range(0, height, 512):
+        rows = min(512, height - top)
+        for left in range(0, width, 512):
+            columns = min(512, width - left)
+            start_x, start_y = max(0, left - 3), max(0, top - 3)
+            end_x, end_y = min(width, left + columns + 3), min(height, top + rows + 3)
+            pixels = source.GetRasterBand(1).ReadAsArray(start_x, start_y, end_x - start_x, end_y - start_y)
+            valid = source.GetRasterBand(1).GetMaskBand().ReadAsArray(start_x, start_y, end_x - start_x, end_y - start_y)
+            filtered = cv2.bilateralFilter(pixels, 7, 12, 2)
+            safe = cv2.erode(valid, np.ones((7, 7), dtype=np.uint8), borderType=cv2.BORDER_REPLICATE) == 255
+            filtered = np.where(safe, filtered, pixels)
+            offset_x, offset_y = left - start_x, top - start_y
+            target.GetRasterBand(1).WriteArray(
+                filtered[offset_y:offset_y + rows, offset_x:offset_x + columns], left, top,
+            )
+    target.FlushCache()
+    target = None
+    translated = gdal.Translate(output_vrt, target_path, format="VRT")
+    translated = None
+
+
+def main(source, source_vrt, grayscale_vrt, factor, bits, denoising="none"):
+    if denoising not in ("none", "bilateral"):
+        raise ValueError("denoise must be none or bilateral")
     gdal.UseExceptions()
     dataset = gdal.Open(source)
     if dataset is None:
@@ -196,20 +231,25 @@ def main(source, source_vrt, grayscale_vrt, factor, bits):
         root.append(alpha_band)
     tree.write(grayscale_vrt, encoding="utf-8", xml_declaration=True)
     output_vrt = os.path.join(os.path.dirname(grayscale_vrt), "output.vrt")
-    intermediate = (output_vrt if bits == 8 else
+    intermediate = (output_vrt if bits == 8 and denoising == "none" else
                     os.path.join(os.path.dirname(grayscale_vrt), "unquantized.vrt"))
     if factor == 1:
         os.replace(grayscale_vrt, intermediate)
     else:
         downscale(grayscale_vrt, intermediate,
                   os.path.join(os.path.dirname(grayscale_vrt), "mask.tif"), factor)
+    if denoising == "bilateral":
+        filtered_vrt = (output_vrt if bits == 8 else
+                        os.path.join(os.path.dirname(grayscale_vrt), "denoised.vrt"))
+        denoise(intermediate, filtered_vrt)
+        intermediate = filtered_vrt
     if bits != 8:
         quantize(intermediate, output_vrt, bits)
 
 
 if __name__ == "__main__":
-    if len(sys.argv) != 6:
-        sys.exit(f"usage: {sys.argv[0]} source source.vrt grayscale.vrt factor bits")
+    if len(sys.argv) not in (6, 7):
+        sys.exit(f"usage: {sys.argv[0]} source source.vrt grayscale.vrt factor bits [none|bilateral]")
     try:
         factor = int(sys.argv[4])
         if not 1 <= factor <= 1024:
@@ -217,6 +257,6 @@ if __name__ == "__main__":
         bits = int(sys.argv[5])
         if not 1 <= bits <= 8:
             raise ValueError("color bits must be in [1, 8]")
-        main(*sys.argv[1:4], factor, bits)
+        main(*sys.argv[1:4], factor, bits, sys.argv[6] if len(sys.argv) == 7 else "none")
     except (OSError, ValueError, RuntimeError) as exc:
         sys.exit(f"error: cannot create grayscale VRT: {exc}")

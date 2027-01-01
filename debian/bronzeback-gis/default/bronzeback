@@ -19,6 +19,8 @@
 #BRONZEBACK_DOWNSCALE_FACTOR=1
 # Grayscale bits per pixel, 1-8; 8 preserves byte-valued grayscale.
 #BRONZEBACK_COLOR_BITS=4
+# Optional edge-preserving grayscale denoising before quantization: none or bilateral.
+#BRONZEBACK_DENOISE=none
 # Optional same-name, same-grid PNG classification maps; unset disables masking.
 #BRONZEBACK_MASK_PNG_DIR=/path/to/pngs
 # Exact NLS forest, water and field colors; no color tolerance is applied.

@@ -13,6 +13,7 @@ Depends: adduser,
          inotify-tools,
          python3-gdal (>= 3.9),
          python3-numpy,
+         python3-opencv,
          ${misc:Depends}
 Description: managed COGs and local GDAL GTI catalogs
  Converts local orthoimagery to managed WGS84 Cloud Optimized GeoTIFFs

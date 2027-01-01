@@ -83,6 +83,20 @@ causes existing managed COGs to be rebuilt on the next service startup; the
 original source files are not changed. Temporary disk space is needed during
 conversion.
 
+### Optional denoising
+
+Set `BRONZEBACK_DENOISE=bilateral` to apply mild edge-preserving denoising
+after grayscale conversion and downscaling, before quantization and PNG
+masking. The default is `none`, preserving the existing conversion behavior.
+The OpenCV bilateral filter uses a 7-pixel diameter, intensity sigma 12,
+and spatial sigma 2 pixels. Processing uses bounded overlapping blocks to
+avoid seams. Original validity masks are retained; pixels within three pixels
+of invalid data are left unchanged to avoid contamination from nodata.
+Denoising requires byte-valued grayscale; other data types fail conversion
+when it is enabled. It needs a lossless temporary raster and additional
+processing time. Changing this setting rebuilds managed COGs on startup.
+Size savings depend on imagery; localization accuracy remains unvalidated.
+
 ### Optional PNG class masking
 
 Set `BRONZEBACK_MASK_PNG_DIR` to enable experimental exclusion using
