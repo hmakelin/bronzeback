@@ -13,6 +13,7 @@ OVERVIEW_FACTOR=${BRONZEBACK_OVERVIEW_FACTOR:-4}
 DOWNSCALE=${BRONZEBACK_DOWNSCALE_FACTOR:-1}
 COLOR_BITS=${BRONZEBACK_COLOR_BITS:-4}
 DENOISE=${BRONZEBACK_DENOISE:-none}
+DENOISE_STRENGTH=${BRONZEBACK_DENOISE_STRENGTH:-mild}
 MASK_PNG_DIR=${BRONZEBACK_MASK_PNG_DIR:-}
 MASK_COLORS=${BRONZEBACK_MASK_COLORS:-#ffffff,#caedfb,#fffcd6}
 MASK_BUFFER=${BRONZEBACK_MASK_BUFFER_METRES:-50}
@@ -61,6 +62,9 @@ fi
 CONFIG_VALUES=(grayscale-color-depth-v1 "$COMPRESSION" "$JPEG_QUALITY" "$BLOCK_SIZE" "$DOWNSCALE" "$COLOR_BITS" "$OVERVIEW_FACTOR")
 if [[ $DENOISE != none ]]; then
     CONFIG_VALUES+=(bilateral-v1 "$DENOISE")
+    if [[ $DENOISE_STRENGTH != mild ]]; then
+        CONFIG_VALUES+=("$DENOISE_STRENGTH")
+    fi
 fi
 if [[ -n $MASK_PNG_DIR ]]; then
     CONFIG_VALUES+=(png-mask-interiors-v2 "$MASK_CONFIG")
@@ -85,6 +89,7 @@ COG_CONFIG=${COG_CONFIG%% *}
     || die "downscale factor must be an integer from 1 to 1024"
 [[ $COLOR_BITS =~ ^[1-8]$ ]] || die "color bits must be an integer from 1 to 8"
 [[ $DENOISE == none || $DENOISE == bilateral ]] || die "denoise must be none or bilateral"
+[[ $DENOISE_STRENGTH == mild || $DENOISE_STRENGTH == heavy ]] || die "denoise strength must be mild or heavy"
 [[ ${COMPRESSION^^} != WEBP ]] || die "WEBP compression does not support single-band COGs"
 if [[ -n ${BRONZEBACK_ORTHO_RESAMPLING:-} || -n ${BRONZEBACK_GDALWARP_ARGS:-} ]]; then
     error "BRONZEBACK_ORTHO_RESAMPLING and BRONZEBACK_GDALWARP_ARGS are ignored"
@@ -157,7 +162,7 @@ convert_source() {
     tmp=$(mktemp -p "$target_dir" .bronzeback-cog.XXXXXX.tif) || return 1
     staging=$(mktemp -d -p "$target_dir" .bronzeback-vrt.XXXXXX) || { rm -f -- "$tmp"; return 1; }
     if /usr/bin/python3 "$(dirname -- "${BASH_SOURCE[0]}")/bronzeback-grayscale-vrt" \
-            "$source" "$staging/source.vrt" "$staging/grayscale.vrt" "$DOWNSCALE" "$COLOR_BITS" "$DENOISE" &&
+            "$source" "$staging/source.vrt" "$staging/grayscale.vrt" "$DOWNSCALE" "$COLOR_BITS" "$DENOISE" "$DENOISE_STRENGTH" &&
             { [[ -z $MASK_PNG_DIR ]] || /usr/bin/python3 "$(dirname -- "${BASH_SOURCE[0]}")/bronzeback-mask-png" \
                 "$source" "$staging/output.vrt" "$MASK_PNG_DIR" "$MASK_COLORS" "$MASK_BUFFER" "$BLOCK_SIZE"; } &&
             info=$("$GDALINFO" "$staging/output.vrt") &&

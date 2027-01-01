@@ -88,13 +88,29 @@ conversion.
 Set `BRONZEBACK_DENOISE=bilateral` to apply mild edge-preserving denoising
 after grayscale conversion and downscaling, before quantization and PNG
 masking. The default is `none`, preserving the existing conversion behavior.
-The OpenCV bilateral filter uses a 7-pixel diameter, intensity sigma 12,
-and spatial sigma 2 pixels. Processing uses bounded overlapping blocks to
-avoid seams. Original validity masks are retained; pixels within three pixels
+Set `BRONZEBACK_DENOISE_STRENGTH=mild` (the default) or `heavy`:
+
+| Strength | Diameter | Intensity sigma | Spatial sigma |
+| --- | --- | --- | --- |
+| mild | 7 pixels | 12 | 2 pixels |
+| heavy | 13 pixels | 25 | 4 pixels |
+
+For example, enable stronger filtering with:
+
+```bash
+BRONZEBACK_DENOISE=bilateral
+BRONZEBACK_DENOISE_STRENGTH=heavy
+```
+
+Processing uses bounded overlapping blocks to avoid seams. Original validity
+masks are retained; pixels within three pixels (mild) or six pixels (heavy)
 of invalid data are left unchanged to avoid contamination from nodata.
 Denoising requires byte-valued grayscale; other data types fail conversion
 when it is enabled. It needs a lossless temporary raster and additional
-processing time. Changing this setting rebuilds managed COGs on startup.
+processing time. Changing the mode or enabled strength rebuilds managed COGs
+on startup. Strength has no effect on output or cache identity when denoising
+is disabled. Heavy filtering can remove useful fine texture; inspect imagery
+and validate matching before deployment.
 Size savings depend on imagery; localization accuracy remains unvalidated.
 
 ### Optional PNG class masking

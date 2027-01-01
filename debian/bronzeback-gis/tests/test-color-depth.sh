@@ -147,10 +147,13 @@ for bits in 0 9 1.5 -1 invalid; do
     grep -q 'color bits must be an integer from 1 to 8' "$root/stderr"
 done
 
-for mode in bilateral none; do
+for setting in bilateral:mild bilateral:heavy bilateral:mild none:mild; do
+    mode=${setting%%:*}
+    strength=${setting##*:}
     inode=$(stat -c %i "$cog")
     if BRONZEBACK_INOTIFYWAIT=/bin/true BRONZEBACK_COMPRESSION=DEFLATE \
-        BRONZEBACK_DENOISE=$mode bash "$indexer" >"$root/stdout" 2>"$root/stderr"; then
+        BRONZEBACK_DENOISE=$mode BRONZEBACK_DENOISE_STRENGTH=$strength \
+        bash "$indexer" >"$root/stdout" 2>"$root/stderr"; then
         printf 'Stopped watcher unexpectedly succeeded\n' >&2
         exit 1
     fi
@@ -163,6 +166,11 @@ if BRONZEBACK_DENOISE=invalid bash "$indexer" --once >"$root/stdout" 2>"$root/st
     exit 1
 fi
 grep -q 'denoise must be none or bilateral' "$root/stderr"
+if BRONZEBACK_DENOISE_STRENGTH=invalid bash "$indexer" --once >"$root/stdout" 2>"$root/stderr"; then
+    printf 'Invalid denoising strength was accepted\n' >&2
+    exit 1
+fi
+grep -q 'denoise strength must be mild or heavy' "$root/stderr"
 
 BRONZEBACK_COMPRESSION=JPEG bash "$indexer" --once
 gdalinfo "$cog" | grep -q 'JPEG_QUALITY=70'
